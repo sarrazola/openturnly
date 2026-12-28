@@ -54,8 +54,7 @@ export type PushProvider = {
 };
 
 export type PushSettings =
-  | { provider: "none" }
-  | { provider: "webhook"; url: string; secret: string | null };
+  { provider: "none" } | { provider: "webhook"; url: string; secret: string | null };
 
 export function loadPushSettings(env: NodeJS.ProcessEnv): PushSettings {
   const provider = env.PUSH_PROVIDER || "none";
