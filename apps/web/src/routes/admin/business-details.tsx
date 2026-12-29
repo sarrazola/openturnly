@@ -1057,9 +1057,10 @@ function PagePreview({
                     {service?.name ?? page("services.namePlaceholder")}
                   </span>
                   <span className="shrink-0 font-semibold text-zinc-900 tabular-nums">
-                    {service?.priceAmount != null
-                      ? formatPrice(service.priceAmount, business.currency)
-                      : "—"}
+                    {service?.priceAmount == null
+                      ? "—"
+                      : service.priceAmount > 0 &&
+                        formatPrice(service.priceAmount, business.currency)}
                   </span>
                 </div>
               ))}
