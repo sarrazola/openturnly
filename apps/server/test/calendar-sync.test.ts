@@ -592,7 +592,7 @@ describe("the main calendar", () => {
     expect([...google.events.values()]).toEqual([
       expect.objectContaining({
         calendarId: "primary",
-        summary: "Ana Pérez · Reunión",
+        summary: "FTE Barber Studio · Ana Pérez",
         description: expect.stringContaining("Negocio: FTE Barber Studio"),
         attendees: [expect.objectContaining({ email: "ana@example.com" })],
       }),

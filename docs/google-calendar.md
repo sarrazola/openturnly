@@ -25,7 +25,8 @@ aren't brought back.
     they want.
 - With separate calendars, OpenTurnly creates one calendar per business, named after the business (and renamed
   with it), in the business's time zone. It can be hidden or recoloured like any other calendar.
-- Each event is titled with the customer's name and the service. Its description has the
+- Each event is titled with the customer's name and the service, or in the main calendar, with
+  the business and the customer. Its description has the
   customer's phone and email, the service, the professional, where it is, the price, the booking
   code, the answers to the booking form's questions and a link to the agenda.
 - New, moved and cancelled appointments are written while the change is made. When Google

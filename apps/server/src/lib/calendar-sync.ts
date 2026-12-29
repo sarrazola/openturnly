@@ -395,9 +395,15 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       // The customer sees what the copy they're invited to says: nothing of the admin's.
       hosting ? null : `${text.agenda}: ${config.appUrl}/admin/${business.shortId}`,
     ];
+    // A main calendar mixes businesses, and the customer invited knows it by its name; the
+    // calendar of one business already says which it is.
+    const title =
+      watcher.connection.access === "primary"
+        ? `${business.name} · ${name}`
+        : `${name} · ${appointment.serviceName}`;
     return {
       // Booked through a booking link: its name leads, so the agenda shows where it came from.
-      summary: `${appointment.bookingLinkName ? `${appointment.bookingLinkName}: ` : ""}${name} · ${appointment.serviceName}${someoneElses}`,
+      summary: `${appointment.bookingLinkName ? `${appointment.bookingLinkName}: ` : ""}${title}${someoneElses}`,
       description: lines.filter(Boolean).join("\n"),
       location: online ? (hosting ? "" : (appointment.meetingUrl ?? "")) : place,
       start: { dateTime: appointment.startsAt.toISOString(), timeZone: business.timezone },
