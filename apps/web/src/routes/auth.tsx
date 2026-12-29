@@ -14,6 +14,7 @@ import { brandStyle } from "../lib/brand.ts";
 import { businessPath } from "../lib/businesses.ts";
 import { errorMessage, type FieldErrors, fieldMessage, validate } from "../lib/forms.ts";
 import { loginPath, rememberLogin, useMe, useSetupStatus } from "../lib/session.ts";
+import { useTabBrand } from "../lib/tab-brand.ts";
 
 /** What the sign-in pages hand the "forgot password" page: the email typed, and where to return. */
 type ForgotState = { email?: string; back?: string };
@@ -225,6 +226,7 @@ export function BusinessLoginPage() {
   const { slug = "" } = useParams();
   const catalog = usePublicCatalog(slug);
   const me = useMe();
+  useTabBrand(catalog.data?.business.name, catalog.data?.business.logoUrl);
   const { mutation, submit, errors } = useCredentialsSubmit(loginSchema, async (body) => {
     await api("/api/auth/sign-in/email", { method: "POST", body });
     const { businesses } = await api<{ businesses: Business[] }>("/api/businesses");

@@ -69,6 +69,7 @@ import { cn } from "../lib/cn.ts";
 import { formatDay, formatDuration } from "../lib/format.ts";
 import { type FieldErrors, fieldMessage, validate } from "../lib/forms.ts";
 import { useBookingProof } from "../lib/proof.ts";
+import { useTabBrand } from "../lib/tab-brand.ts";
 
 type Step = "location" | "service" | "datetime" | "details" | "confirm";
 type T = TFunction;
@@ -117,12 +118,11 @@ export function PublicBookingPage() {
   // Past the first step the header shrinks on phones, to leave the screen to the booking.
   const [underway, setUnderway] = useState(false);
 
-  useEffect(() => {
-    if (catalog.data) {
-      const { business, link } = catalog.data;
-      document.title = link ? `${link.name} · ${business.name}` : business.name;
-    }
-  }, [catalog.data]);
+  const shown = catalog.data;
+  useTabBrand(
+    shown?.link ? `${shown.link.name} · ${shown.business.name}` : shown?.business.name,
+    shown?.business.logoUrl,
+  );
 
   if (catalog.isPending) return <Spinner className={embedded ? "py-24" : "min-h-screen"} />;
   if (catalog.isError) {

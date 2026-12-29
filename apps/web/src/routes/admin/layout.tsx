@@ -46,6 +46,7 @@ import { businessPath, useBusinesses } from "../../lib/businesses.ts";
 import { cn } from "../../lib/cn.ts";
 import { useLowStockCount } from "../../lib/inventory.ts";
 import { loginPath, useInstallNotices, useMe } from "../../lib/session.ts";
+import { useTabBrand } from "../../lib/tab-brand.ts";
 import { useAppTheme } from "../../lib/theme.ts";
 import { AccountMenu } from "./account.tsx";
 
@@ -86,6 +87,7 @@ export function AdminLayout() {
 
   return (
     <div className="min-h-screen">
+      <BusinessTab />
       {/* Desktop sidebar */}
       <aside
         className={cn(
@@ -160,6 +162,14 @@ export function AdminLayout() {
       </main>
     </div>
   );
+}
+
+/** The browser tab shows the business being managed, not the product. */
+function BusinessTab() {
+  const { businessCode } = useParams();
+  const current = useBusinesses().data?.find((business) => business.shortId === businessCode);
+  useTabBrand(current?.name, current?.logoUrl);
+  return null;
 }
 
 function SidebarContent({ user, collapsed }: { user: User; collapsed: boolean }) {

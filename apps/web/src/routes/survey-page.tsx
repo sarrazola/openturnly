@@ -6,6 +6,7 @@ import { SurveyCard, type SurveyState } from "../components/survey-card.tsx";
 import { Spinner } from "../components/ui.tsx";
 import { ApiError, api } from "../lib/api.ts";
 import { brandStyle } from "../lib/brand.ts";
+import { useTabBrand } from "../lib/tab-brand.ts";
 
 type PublicSurvey = {
   state: SurveyState;
@@ -41,9 +42,7 @@ export function SurveyPage() {
     document.head.append(robots);
     return () => robots.remove();
   }, []);
-  useEffect(() => {
-    if (survey.data) document.title = survey.data.business.name;
-  }, [survey.data]);
+  useTabBrand(survey.data?.business.name, survey.data?.business.logoUrl);
 
   if (survey.isPending) return <Spinner className="min-h-screen" />;
   if (survey.isError) {

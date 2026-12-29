@@ -24,6 +24,8 @@ All notable changes to OpenTurnly are documented here. The format follows
 - **Booking page on phones**: it fills the screen, shows how far along the booking is, shrinks
   the header after the first step, and has taller fields and buttons. Choosing a day scrolls to
   its times.
+- The browser tab shows the business's logo on its booking page, its surveys, its
+  sign-in page and its admin pages, all titled with its name. Without a logo it stays as it was.
 - The booking page asks for the full name in one field, and AI agents can send it in one piece;
   customers are still kept with given and family names.
 - AI agents can answer a question by its text as well as its id, and are told when the question
