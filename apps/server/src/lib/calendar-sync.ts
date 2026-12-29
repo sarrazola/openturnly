@@ -386,7 +386,8 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       `${text.service}: ${appointment.serviceName}`,
       appointment.resourceName ? `${text.professional}: ${appointment.resourceName}` : null,
       where,
-      appointment.priceAmount !== null
+      // Nothing about money on a free service.
+      appointment.priceAmount
         ? `${text.price}: ${formatPrice(appointment.priceAmount - appointment.discountAmount, business.currency)}`
         : null,
       `${text.code}: ${appointment.code}`,

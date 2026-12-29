@@ -597,6 +597,8 @@ describe("the main calendar", () => {
         attendees: [expect.objectContaining({ email: "ana@example.com" })],
       }),
     ]);
+    // It's free: the event the customer sees says nothing about money.
+    expect([...google.events.values()][0]?.description).not.toContain("Precio");
 
     // Juan's go to Juan's only.
     await book(online.id, "11:00", juan.id);

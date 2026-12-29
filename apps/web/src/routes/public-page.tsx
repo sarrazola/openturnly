@@ -381,8 +381,13 @@ function BookingWizard({
   const next = () => goTo(stepIndex + 1);
   const back = () => goTo(stepIndex - 1);
 
+  // A free service shows no price at all, instead of a zero.
   const price = (amount: number | null) =>
-    amount === null ? t("services.priceOnRequest") : formatPrice(amount, business.currency);
+    amount === 0
+      ? null
+      : amount === null
+        ? t("services.priceOnRequest")
+        : formatPrice(amount, business.currency);
   const toPay = (service?.priceAmount ?? 0) - (gift?.discountAmount ?? 0);
   const dueNow = service ? paymentDueNow(service, toPay, payNow) : 0;
 
@@ -770,9 +775,12 @@ function BookingWizard({
                   ]
                 : []),
               ...details.answers.map((answer) => ({ label: answer.label, value: answer.value })),
-              ...(gift && service.priceAmount !== null
+              ...(gift && service.priceAmount
                 ? [
-                    { label: t("booking.price"), value: price(service.priceAmount) },
+                    {
+                      label: t("booking.price"),
+                      value: formatPrice(service.priceAmount, business.currency),
+                    },
                     {
                       label: t("booking.discountCode", { code: gift.code }),
                       value: `−${formatPrice(gift.discountAmount, business.currency)}`,
@@ -781,7 +789,7 @@ function BookingWizard({
                 : []),
             ]}
             total={
-              gift && service.priceAmount !== null
+              gift && service.priceAmount
                 ? formatPrice(service.priceAmount - gift.discountAmount, business.currency)
                 : price(service.priceAmount)
             }
@@ -806,7 +814,7 @@ function BookingWizard({
             t={t}
           />
         )}
-        {step === "confirm" && service && (
+        {step === "confirm" && service && service.priceAmount !== 0 && (
           <GiftCodeBox slug={slug} serviceId={service.id} applied={gift} onApply={setGift} t={t} />
         )}
         {step === "confirm" && slowCheck && (
@@ -1131,7 +1139,7 @@ function ServiceMenu({
 }: {
   services: PublicCatalog["services"];
   selectedId: string | null;
-  price: (amount: number | null) => string;
+  price: (amount: number | null) => string | null;
   onChoose: (id: string) => void;
 }) {
   const { t } = useTranslation();
@@ -1462,7 +1470,8 @@ function Summary({
   t,
 }: {
   rows: { label: string; value: string }[];
-  total: string;
+  /** `null` for a free service: nothing to pay, nothing to show. */
+  total: string | null;
   /** What's paid online, instead of everything at the business. */
   paid?: { label: string; amount: string; rest: number; currency: string };
   t: T;
@@ -1479,13 +1488,15 @@ function Summary({
           </div>
         ))}
       </dl>
-      <div className="flex items-center justify-between border-t border-zinc-200 bg-zinc-50 px-5 py-4">
-        <div>
-          <span className="font-medium text-zinc-900">{t("booking.total")}</span>
-          {!paid && <p className="text-xs text-zinc-500">{t("booking.payAtBusiness")}</p>}
+      {total !== null && (
+        <div className="flex items-center justify-between border-t border-zinc-200 bg-zinc-50 px-5 py-4">
+          <div>
+            <span className="font-medium text-zinc-900">{t("booking.total")}</span>
+            {!paid && <p className="text-xs text-zinc-500">{t("booking.payAtBusiness")}</p>}
+          </div>
+          <span className="text-xl font-semibold text-zinc-900 tabular-nums">{total}</span>
         </div>
-        <span className="text-xl font-semibold text-zinc-900 tabular-nums">{total}</span>
-      </div>
+      )}
       {paid && (
         <div className="flex items-center justify-between border-t border-zinc-200 px-5 py-3">
           <div>
@@ -1817,12 +1828,14 @@ function BookingDone({
               : []),
           ]}
           total={
-            appointment.priceAmount === null
-              ? t("services.priceOnRequest")
-              : formatPrice(
-                  appointment.priceAmount - appointment.discountAmount,
-                  appointment.currency,
-                )
+            appointment.priceAmount === 0
+              ? null
+              : appointment.priceAmount === null
+                ? t("services.priceOnRequest")
+                : formatPrice(
+                    appointment.priceAmount - appointment.discountAmount,
+                    appointment.currency,
+                  )
           }
           paid={
             paid

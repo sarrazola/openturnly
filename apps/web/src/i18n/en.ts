@@ -2044,6 +2044,7 @@ export const en: Messages<typeof es> = {
     emptyBody: "Create the first one, for example “Classic haircut, 30 min”.",
     namePlaceholder: "Classic haircut",
     priceOnRequest: "Ask",
+    priceHint: "At 0, customers see no price.",
     descriptionPlaceholder: "What's included, who it's for…",
     active: "Visible on the booking page",
     activeHint: "When off, customers can't book it.",

@@ -20,6 +20,8 @@ All notable changes to OpenTurnly are documented here. The format follows
 
 - **My account → Google Calendar** asks whose appointments to send with three plain options:
   **Only mine**, **Whole team** and **Choose**.
+- A service priced at 0 shows no price on the booking page, in its summary or in the customer's
+  calendar event, instead of a zero.
 
 ### Fixed
 

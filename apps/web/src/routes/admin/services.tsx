@@ -259,7 +259,7 @@ function ServiceForm({ service, onClose }: { service: Service | null; onClose: (
       category,
       description,
       durationMin,
-      // Empty or unreadable fails validation: every service shows its price.
+      // Empty or unreadable fails validation: a free service says 0.
       priceAmount:
         price.trim() === "" || Number.isNaN(amount)
           ? undefined
@@ -391,6 +391,7 @@ function ServiceForm({ service, onClose }: { service: Service | null; onClose: (
           </Field>
           <Field
             label={t("fields.price")}
+            hint={t("services.priceHint")}
             error={fieldMessage(t, "priceAmount", errors.priceAmount)}
           >
             {(props) => (

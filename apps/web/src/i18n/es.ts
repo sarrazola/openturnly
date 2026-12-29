@@ -2059,6 +2059,7 @@ export const es = {
     emptyBody: "Crea el primero, por ejemplo «Corte clásico, 30 min».",
     namePlaceholder: "Corte clásico",
     priceOnRequest: "Consultar",
+    priceHint: "Con 0, tus clientes no ven precio.",
     descriptionPlaceholder: "Qué incluye, para quién es…",
     active: "Visible en la página de reservas",
     activeHint: "Si lo apagas, tus clientes no podrán reservarlo.",
