@@ -288,6 +288,13 @@
       "when": 1798512957079,
       "tag": "0040_assignment_blocks_and_main_calendar",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798581814739,
+      "tag": "0041_customer_time_zone",
+      "breakpoints": true
     }
   ]
 }

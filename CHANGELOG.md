@@ -23,6 +23,12 @@ All notable changes to OpenTurnly are documented here. The format follows
   question.
 - **Google Calendar in the phone apps**: **My account** connects it, and the agenda shows the
   busy hours of people's main calendars and the blocked hours, in their place in the day.
+- **The customer's time zone**: for online services the booking page shows the free times on the
+  customer's own clock, detected from their device, and lets them pick another. The summary,
+  the confirmation and the messages they get say that same time; the business keeps seeing its
+  own. In person, times stay the business's.
+- **AI agents and time zones**: with `customer_time_zone`, agents get each free time already
+  converted for the customer.
 - **Copy a customer's details**: buttons in the customer's form copy the email, and the phone
   with its country code.
 

@@ -326,6 +326,8 @@ export type BookedAppointment = {
   mode: ServiceMode;
   /** An online appointment's video call; null until it's made. */
   meetingUrl: string | null;
+  /** Online, booked from another time zone: the customer's. Null: the business's. */
+  customerTimeZone: string | null;
 };
 
 /** Another way into the business's agenda: `/<business>/<slug>`, with its own services. */

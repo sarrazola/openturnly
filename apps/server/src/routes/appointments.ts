@@ -21,7 +21,12 @@ import {
   services,
 } from "../db/schema.ts";
 import type { BusinessAccess } from "../lib/access.ts";
-import { closedError, moveAppointment, staffRules } from "../lib/appointment-changes.ts";
+import {
+  closedError,
+  moveAppointment,
+  staffRules,
+  zoneToKeep,
+} from "../lib/appointment-changes.ts";
 import { assignProfessional } from "../lib/assignment.ts";
 import { newBookingCode } from "../lib/codes.ts";
 import { matchCustomer, saveBookingCustomer } from "../lib/customers.ts";
@@ -346,6 +351,7 @@ export function appointmentRoutes({ db, automations, notifications, calendar }: 
               resourceName: resource?.name ?? null,
               priceAmount: service.priceAmount,
               mode: service.mode,
+              customerTimeZone: zoneToKeep(business, service, input.customerTimeZone),
               bufferBeforeMin: service.bufferBeforeMin,
               bufferAfterMin: service.bufferAfterMin,
               // Booked by an AI agent with the business's admin key, or by its people.

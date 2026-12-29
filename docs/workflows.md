@@ -92,7 +92,9 @@ an example of each, or search them all.
 | `customer`    | `name`, `first_name`, `last_name`, `phone` (+573001234567), `phone_digits` (573001234567, as WhatsApp APIs expect), `email`                                                                                                                                                                                                                                                                                                |
 | `business`    | `name`, `phone`, `address`, `booking_page`, `time_zone`                                                                                                                                                                                                                                                                                                                                                                    |
 
-Dates and times are in the business's time zone.
+Dates and times are in the business's time zone. In WhatsApp, email and SMS steps, a customer
+who booked an online appointment from another time zone reads their own, and `time_zone` is
+theirs.
 
 ### Body from fields
 

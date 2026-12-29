@@ -171,7 +171,8 @@ Conventions:
 - IDs are random strings (UUIDs for OpenTurnly tables).
 - Timestamps are stored as milliseconds since epoch (UTC).
 - Each business has an IANA time zone. Opening hours are stored as wall-clock times
-  in that zone and appointments as UTC instants.
+  in that zone and appointments as UTC instants. An online appointment booked from another
+  zone also keeps the customer's (`customer_time_zone`), for what the customer reads.
 - Prices are integers in the currency's minor unit; the currency belongs to the business.
 - Tokens sent in links are stored hashed.
 - The holiday country is not stored: it is the country of the business's time zone

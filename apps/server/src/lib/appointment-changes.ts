@@ -25,6 +25,14 @@ export function staffRules(business: Business): BookingRules {
 }
 
 /**
+ * The customer's time zone, when an appointment keeps it: only online, and only if it isn't
+ * the business's. In person, the time that counts is the one at the business's door.
+ */
+export function zoneToKeep(business: Business, service: Pick<Service, "mode">, zone?: string) {
+  return service.mode === "online" && zone && zone !== business.timezone ? zone : null;
+}
+
+/**
  * Moves an appointment to another time, professional or service, if that time is free
  * under `rules`. Waits in the business's booking queue like a new booking does, so a move
  * and a booking can't take the same time.
@@ -85,6 +93,8 @@ export async function moveAppointment(
         resourceId,
         resourceName: resource?.name ?? null,
         mode: sameService ? current.mode : service.mode,
+        customerTimeZone:
+          sameService || service.mode === "online" ? current.customerTimeZone : null,
         bufferBeforeMin: sameService ? current.bufferBeforeMin : service.bufferBeforeMin,
         bufferAfterMin: sameService ? current.bufferAfterMin : service.bufferAfterMin,
         // A call belongs to the professional who hosts it: someone else, or another service,

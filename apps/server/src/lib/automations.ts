@@ -87,6 +87,7 @@ type AppointmentWithCustomer = {
     | "mode"
     | "meetingUrl"
     | "bookingLinkName"
+    | "customerTimeZone"
   >;
   customer: Pick<Customer, "firstName" | "lastName" | "phone" | "email">;
   location?: Pick<Location, "name" | "address"> | null;
@@ -179,6 +180,18 @@ export function automationValues(
       time_zone: tz,
     },
   };
+}
+
+/**
+ * The values for each step of a flow, by who reads them: a customer who booked an online
+ * appointment from another time zone reads their own time; other systems, the business's.
+ */
+function valuesByReader(...args: Parameters<typeof automationValues>) {
+  const [business, row, ...rest] = args;
+  const values = automationValues(business, row, ...rest);
+  const timezone = row.appointment.mode === "online" && row.appointment.customerTimeZone;
+  const theirs = timezone ? automationValues({ ...business, timezone }, row, ...rest) : values;
+  return (action: SendAction) => (action.type === "webhook" ? values : theirs);
 }
 
 /** A step that sends something, as opposed to one that waits. */
@@ -804,14 +817,14 @@ export function createAutomations({
           );
         if (list.length === 0) return;
         const event = AUTOMATION_EVENTS[trigger];
-        const values = automationValues(row.business, row, event, config.appUrl, previousStartsAt);
+        const values = valuesByReader(row.business, row, event, config.appUrl, previousStartsAt);
         const rows = list.flatMap((automation) =>
           sendingSteps(automation).map(({ action, delayMs }) => ({
             automationId: automation.id,
             actionId: action.id,
             appointmentId,
             event,
-            payload: buildPayload(action, values),
+            payload: buildPayload(action, values(action)),
             // Steps after a wait: queued now, sent when the wait is over.
             nextAttemptAt: new Date(Date.now() + delayMs),
             channel: action.type,
@@ -881,7 +894,7 @@ export function createAutomations({
                   await surveyCodeFor(db, row.business.id, row.appointment.id),
                 )
               : null;
-          const values = automationValues(
+          const values = valuesByReader(
             row.business,
             row,
             event,
@@ -899,7 +912,7 @@ export function createAutomations({
                 // A moved appointment gets a new reminder for its new time.
                 dedupeKey: `${automation.id}:${action.id}:${row.appointment.id}:${at.toISOString()}`,
                 event,
-                payload: buildPayload(action, values),
+                payload: buildPayload(action, values(action)),
                 nextAttemptAt: new Date(now + delayMs),
                 channel: action.type,
               })
@@ -998,16 +1011,16 @@ export function createAutomations({
           : null;
       if (row && surveyLink) await markSurveySent(db, row.business, row.appointment.id, Date.now());
       const values = row
-        ? automationValues(row.business, row, event, config.appUrl, undefined, surveyLink)
-        : sampleValues(business, event, config.appUrl);
+        ? valuesByReader(row.business, row, event, config.appUrl, undefined, surveyLink)
+        : () => sampleValues(business, event, config.appUrl);
       const secret = flow.secret ?? `whsec_test_${randomBytes(12).toString("base64url")}`;
       return Promise.all(
         steps.map(async (action) => {
           // A hand-written body goes exactly as written; a test says so in a header instead.
           const payload =
             action.type === "webhook" && action.body !== "json"
-              ? { ...buildPayload(action, values), test: true }
-              : buildPayload(action, values);
+              ? { ...buildPayload(action, values(action)), test: true }
+              : buildPayload(action, values(action));
           const deliveryId = randomUUID();
           const testContext = { businessId: business.id, deliveryId: flow.id ? deliveryId : null };
           // A message is real even in a test, so it only goes to a real appointment's customer:
@@ -1113,6 +1126,7 @@ export function sampleValues(business: Business, event: string, appUrl: string) 
         mode: "in_person",
         meetingUrl: null,
         bookingLinkName: null,
+        customerTimeZone: null,
       },
       customer: {
         firstName: "Ana",

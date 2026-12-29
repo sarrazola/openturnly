@@ -631,6 +631,11 @@ export const appointments = pgTable(
     mode: text("mode", { enum: SERVICE_MODES }).notNull().default("in_person"),
     /** The video call's link, once the professional's calendar has created it. */
     meetingUrl: text("meeting_url"),
+    /**
+     * Online appointments booked from another time zone: the customer's, so everything they
+     * read says their own time. Null: the business's.
+     */
+    customerTimeZone: text("customer_time_zone"),
     /** The service's margins when it was booked: the professional is busy during them too. */
     bufferBeforeMin: integer("buffer_before_min").notNull().default(0),
     bufferAfterMin: integer("buffer_after_min").notNull().default(0),

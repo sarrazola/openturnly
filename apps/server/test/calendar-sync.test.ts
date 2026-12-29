@@ -1,7 +1,10 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { addDays, todayIn, weekdayOf } from "@openturnly/core";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
+import { appointments, automationDeliveries } from "../src/db/schema.ts";
 import {
   createBusiness,
   createTestApp,
@@ -1043,5 +1046,166 @@ describe("the main calendar", () => {
     expect((await owner.delete(`${base}/time-blocks/${block.id}`)).status).toBe(204);
     expect(google.events.size).toBe(0);
     expect(await free(pablo.id)).toContain("09:00");
+  });
+});
+
+/** A business in Bogotá (UTC-5 all year) with an online and an in-person service. */
+async function awayShop() {
+  const { app, owner, base, date } = await shop();
+  await connect(owner, "code-owner");
+  const service = async (name: string, mode: string) =>
+    (await owner.post(`${base}/services`, { name, mode, durationMin: 60, priceAmount: 0 })).body
+      .service;
+  const call = await service("Asesoría", "online");
+  const haircut = await service("Corte", "in_person");
+  const customer = app.client();
+  let n = 0;
+  const book = (serviceId: string, time: string, customerTimeZone?: string) =>
+    customer.post("/api/public/businesses/fte-barber/bookings", {
+      serviceId,
+      resourceId: null,
+      date,
+      time,
+      customerTimeZone,
+      customer: {
+        firstName: "Ana",
+        lastName: `Pérez ${++n}`,
+        phone: `+57 300 123 45${10 + n}`,
+        email: `ana${n}@example.com`,
+      },
+    });
+  const agent = async () => {
+    const { token } = (await owner.post(`${base}/api-keys`, { name: "WhatsApp", kind: "agent" }))
+      .body;
+    const client = new Client({ name: "test-agent", version: "1.0.0" });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("http://localhost:3000/fte-barber/mcp"), {
+        fetch: (url, init) => Promise.resolve(app.app.request(String(url), init)),
+        requestInit: { headers: { authorization: `Bearer ${token}` } },
+      }),
+    );
+    return async (name: string, args: Record<string, unknown>) => {
+      const result = (await client.callTool({ name, arguments: args })) as {
+        isError?: boolean;
+        content: { text: string }[];
+      };
+      const text = result.content[0]?.text ?? "";
+      // biome-ignore lint/suspicious/noExplicitAny: tests read tool results ad hoc.
+      return result.isError ? { error: text } : (JSON.parse(text) as any);
+    };
+  };
+  return { app, owner, base, call, haircut, date, book, agent };
+}
+
+describe("the customer's time zone", () => {
+  it("stays with an online appointment, and only when it isn't the business's", async () => {
+    const { call, haircut, date, book } = await awayShop();
+    const away = await book(call.id, "09:00", "America/Mexico_City");
+    expect(away.status).toBe(201);
+    // Booked at the business's 9:00, whatever the customer's clock says.
+    expect(away.body.appointment).toMatchObject({
+      date,
+      time: "09:00",
+      startsAt: `${date}T14:00:00.000Z`,
+      customerTimeZone: "America/Mexico_City",
+    });
+    const zoneOf = async (...args: Parameters<typeof book>) =>
+      (await book(...args)).body.appointment.customerTimeZone;
+    expect(await zoneOf(call.id, "10:00", "America/Bogota")).toBeNull();
+    // In person, the time that counts is the one at the door.
+    expect(await zoneOf(haircut.id, "11:00", "America/Mexico_City")).toBeNull();
+    // A zone nobody knows doesn't cost anyone the booking.
+    expect(await zoneOf(call.id, "12:00", "Mars/Olympus")).toBeNull();
+  });
+
+  it("is the one messages to the customer use, not what other systems get", async () => {
+    const { app, owner, base, call, date, book } = await awayShop();
+    const flow = await owner.post(`${base}/automations`, {
+      name: "Aviso",
+      trigger: "created",
+      actions: [
+        {
+          id: "mail",
+          type: "email",
+          template: "appointment_reminder",
+          language: "es",
+          subject: "Tu cita",
+          body: "{{appointment.date}} {{appointment.time}} ({{business.time_zone}})",
+        },
+        {
+          id: "hook",
+          type: "webhook",
+          url: "https://example.com/hook",
+          fields: ["appointment.date", "appointment.time"],
+        },
+      ],
+    });
+    expect(flow.status).toBe(201);
+    const sent = async (code: string) => {
+      const rows = await app.db
+        .select({ channel: automationDeliveries.channel, payload: automationDeliveries.payload })
+        .from(automationDeliveries)
+        .innerJoin(appointments, eq(appointments.id, automationDeliveries.appointmentId))
+        .where(eq(appointments.code, code));
+      return Object.fromEntries(rows.map((row) => [row.channel, JSON.stringify(row.payload)]));
+    };
+    // Tokyo is 14 hours ahead: the same call is at 23:00 there.
+    const far = await sent((await book(call.id, "09:00", "Asia/Tokyo")).body.appointment.code);
+    expect(far.email).toContain(`${date} 23:00 (Asia/Tokyo)`);
+    expect(far.webhook).toContain("09:00");
+    // From 10:00 on, it's already the next day there.
+    const next = await sent((await book(call.id, "10:00", "Asia/Tokyo")).body.appointment.code);
+    expect(next.email).toContain(`${addDays(date, 1)} 00:00 (Asia/Tokyo)`);
+    const home = await sent((await book(call.id, "11:00")).body.appointment.code);
+    expect(home.email).toContain(`${date} 11:00 (America/Bogota)`);
+  });
+
+  it("gives AI agents each time already on the customer's clock", async () => {
+    const { call, haircut, date, agent } = await awayShop();
+    const run = await agent();
+    const zone = { customer_time_zone: "Asia/Tokyo" };
+    const free = await run("find_available_times", { service_id: call.id, date, ...zone });
+    expect(free).toMatchObject({ time_zone: "America/Bogota", customer_time_zone: "Asia/Tokyo" });
+    const at = (time: string) =>
+      free.days[0].times.find((slot: { time: string }) => slot.time === time);
+    expect(at("09:00")).toMatchObject({ customer_date: date, customer_time: "23:00" });
+    expect(at("10:00")).toMatchObject({ customer_date: addDays(date, 1), customer_time: "00:00" });
+    const soonest = await run("find_next_available", { service_id: call.id, ...zone });
+    expect(soonest.times[0]).toHaveProperty("customer_time");
+
+    const plain = await run("find_available_times", { service_id: call.id, date });
+    expect(plain.days[0].times[0]).toEqual({ time: "09:00", professionals: [] });
+    const inPerson = await run("find_available_times", { service_id: haircut.id, date, ...zone });
+    expect(inPerson.days[0].times[0]).not.toHaveProperty("customer_time");
+    const wrong = await run("find_available_times", {
+      service_id: call.id,
+      date,
+      customer_time_zone: "Japan time",
+    });
+    expect(wrong.error).toContain("IANA");
+
+    const booked = await run("book_appointment", {
+      service_id: call.id,
+      date,
+      time: "10:00",
+      customer: { first_name: "Ana", last_name: "Pérez", phone: "+573001234599", email: "a@b.co" },
+      ...zone,
+    });
+    const clock = {
+      date,
+      time: "10:00",
+      customer_date: addDays(date, 1),
+      customer_time: "00:00",
+      customer_time_zone: "Asia/Tokyo",
+    };
+    expect(booked).toMatchObject({ booked: true, ...clock });
+    // Moving it keeps where the customer is.
+    const moved = await run("reschedule_appointment", {
+      code: booked.code,
+      phone_or_email: "+573001234599",
+      date,
+      time: "09:00",
+    });
+    expect(moved).toMatchObject({ moved: true, time: "09:00", customer_time: "23:00" });
   });
 });

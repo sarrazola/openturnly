@@ -37,6 +37,7 @@ import {
   services,
 } from "../db/schema.ts";
 import { bearerToken, findApiKey } from "../lib/api-keys.ts";
+import { zoneToKeep } from "../lib/appointment-changes.ts";
 import { assignProfessional } from "../lib/assignment.ts";
 import { clientIp, networkKey } from "../lib/client-ip.ts";
 import { newBookingCode } from "../lib/codes.ts";
@@ -266,6 +267,7 @@ export function publicRoutes({
       location,
       mode: appointment.mode,
       meetingUrl: appointment.meetingUrl,
+      customerTimeZone: appointment.customerTimeZone,
     };
   };
 
@@ -623,6 +625,7 @@ export function publicRoutes({
               source: key ? "agent" : "online",
               sourceLabel: key?.name ?? null,
               mode: service.mode,
+              customerTimeZone: zoneToKeep(business, service, input.customerTimeZone),
               bufferBeforeMin: service.bufferBeforeMin,
               bufferAfterMin: service.bufferAfterMin,
               bookingLinkId: link?.id ?? null,

@@ -1,5 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import { addDays, slotsBetween, todayIn, visibleSlots } from "@openturnly/core";
+import { addDays, isValidTimeZone, slotsBetween, todayIn, visibleSlots } from "@openturnly/core";
 import { and, asc, eq, gte, isNull, lte } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -25,6 +25,7 @@ import { registerAdminTools } from "./admin-tools.ts";
 import {
   appointmentView,
   asToolError,
+  customerClock,
   fullPhone,
   ok,
   priceView,
@@ -43,6 +44,13 @@ const contact = z
   .string()
   .min(3)
   .describe("The customer's phone number or email, as they gave it when booking");
+const customerTimeZone = z
+  .string()
+  .refine(isValidTimeZone, "Use an IANA time zone, like America/Mexico_City")
+  .optional()
+  .describe(
+    "Online services only: the customer's IANA time zone (America/Mexico_City) when they aren't in the business's. Work it out from where they say they are or their phone's country code; ask for their city when that country has several",
+  );
 /** A Sunday, to name weekdays by number (0 = Sunday … 6 = Saturday). */
 const A_SUNDAY = "2024-01-07";
 /** Longest stretch the time-search tools look at in one call. */
@@ -132,6 +140,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     professionalId: string | undefined,
     from: string,
     to: string,
+    theirZone?: string,
   ) => {
     const location = await resolveLocation(db, business.id, locationIdArg, { forBooking: true });
     const [service] = await db
@@ -181,14 +190,18 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
             visibleSlots(list, day, business.hiddenSlotsPercent, business.id),
           ]),
         );
+    // In person, the time that counts is the one at the business's door.
+    const clock = service.mode === "online" ? theirZone : undefined;
     return {
       location: { id: location.id, name: location.name },
       service: { id: service.id, name: service.name, duration_minutes: service.durationMin },
+      ...(clock ? { time_zone: tz, customer_time_zone: clock } : {}),
       days: Object.entries(slots).map(([day, list]) => ({
         date: day,
         weekday: weekdayName(day, business.locale),
         times: list.map((slot) => ({
           time: slot.time,
+          ...(clock ? customerClock(slot.start, clock) : {}),
           professionals: slot.resourceIds.flatMap((rid) => (rid ? [names.get(rid) ?? rid] : [])),
         })),
       })),
@@ -390,13 +403,14 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
     "find_available_times",
     {
       title: "Free times",
-      description: `Free start times for a service on a date (or up to ${MAX_SEARCH_DAYS} days), and which professionals are free at each time. Dates and times are in the business's time zone.`,
+      description: `Free start times for a service on a date (or up to ${MAX_SEARCH_DAYS} days), and which professionals are free at each time. \`date\` and \`time\` are in the business's time zone. With customer_time_zone each time also comes on the customer's clock, as customer_date and customer_time: tell them those, and book with \`time\`. For someone many hours away, search the day before and after too.`,
       input: z.object({
         location_id: locationId,
         service_id: id,
         date,
         until_date: date.optional().describe("Last date to include; defaults to `date`"),
         professional_id: id.optional().describe("Only this professional's free times"),
+        customer_time_zone: customerTimeZone,
       }),
       readOnly: true,
     },
@@ -411,6 +425,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
         args.professional_id,
         args.date,
         until,
+        args.customer_time_zone,
       );
       return result.days.length > 0
         ? result
@@ -432,6 +447,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
         service_id: id,
         professional_id: id.optional(),
         from_date: date.optional().describe("Start looking on this date; defaults to today"),
+        customer_time_zone: customerTimeZone,
       }),
       readOnly: true,
     },
@@ -445,13 +461,14 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
         args.professional_id,
         from,
         to,
+        args.customer_time_zone,
       );
-      const [first] = result.days;
+      const { days, ...about } = result;
+      const [first] = days;
       return first
-        ? { location: result.location, service: result.service, ...first }
+        ? { ...about, ...first }
         : {
-            location: result.location,
-            service: result.service,
+            ...about,
             note: `No free times until ${to}.`,
           };
     },
@@ -491,6 +508,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
           professional_id: id.optional().describe("Omit for whoever is free"),
           customer_id: id.optional(),
           customer: customerInput.optional(),
+          customer_time_zone: customerTimeZone,
         }),
       },
       async (args) => {
@@ -503,6 +521,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
             resourceId: args.professional_id ?? null,
             date: args.date,
             time: args.time,
+            customerTimeZone: args.customer_time_zone,
             ...(args.customer_id
               ? { customerId: args.customer_id }
               : {
@@ -524,7 +543,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       {
         title: "Book an appointment",
         description:
-          "Books an appointment for the customer at a free time (see find_available_times), with the same rules as the booking page. Confirm the service, date, time and their details with the customer first. Returns the booking code and, for an online service, the video call's meeting_link: give the customer both.",
+          "Books an appointment for the customer at a free time (see find_available_times), with the same rules as the booking page. `date` and `time` are the business's, as find_available_times gives them; with customer_time_zone, their confirmation and reminders say their own time. Confirm the service, date, time and their details with the customer first. Returns the booking code and, for an online service, the video call's meeting_link: give the customer both.",
         input: z.object({
           location_id: locationId,
           service_id: id,
@@ -532,6 +551,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
           time,
           professional_id: id.optional().describe("Omit for whoever is free"),
           customer: customerInput,
+          customer_time_zone: customerTimeZone,
           answers: z
             .record(z.string(), z.string())
             .optional()
@@ -549,6 +569,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
           resourceId: args.professional_id ?? null,
           date: args.date,
           time: args.time,
+          customerTimeZone: args.customer_time_zone,
           customer: {
             firstName: args.customer.first_name,
             lastName: args.customer.last_name,

@@ -54,6 +54,12 @@ business's currency, in its main unit.
 | `update_business_details`: name, description, phone, email, address                                      |                                                           |              ✓              |
 | `update_booking_rules`                                                                                   |                                                           |              ✓              |
 
+For an online service, the free-time tools and `book_appointment` take an optional
+`customer_time_zone` (`America/Mexico_City`). Each free time then also comes on the
+customer's clock (`customer_date`, `customer_time`), so the agent converts nothing: it tells
+the customer those and books with the business's `date` and `time`. The appointment keeps the
+time zone, and the customer's confirmation and reminders say their own time.
+
 A business with several locations needs a `location_id` (from `get_business_info`) to find
 free times and to book; agents should ask the customer which location they want. With one
 location it can be left out. Hours and closures tools take an optional `location_id` too.

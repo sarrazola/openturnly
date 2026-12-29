@@ -20,6 +20,7 @@ function instructions({ business, key }: ToolContext): string {
     // Customers may be told whatever an agent reads: to them it's just the business.
     `This is ${business.name}'s booking system${key.kind === "admin" ? " (OpenTurnly)" : ""}. ${role}`,
     `Dates are YYYY-MM-DD and times HH:MM (24 hours), in the business's time zone (${business.timezone}). Prices are in ${business.currency}.`,
+    "For an online service with a customer in another time zone, send customer_time_zone to the free-time tools and to book_appointment: tell the customer customer_date and customer_time, saying whose time it is, and book with the business's date and time.",
     "Start with get_business_info: it gives today's date, the opening hours and what a booking needs.",
     "To book: list_services, then find_available_times (or find_next_available), confirm the details with the person, then book_appointment. Always give the booking code.",
     key.kind === "agent"

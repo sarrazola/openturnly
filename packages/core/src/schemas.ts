@@ -173,7 +173,7 @@ export const CURRENCIES = [
 /** For new passwords only: signing in still accepts the ones set before it was raised. */
 export const PASSWORD_MIN_LENGTH = 10;
 
-function isValidTimeZone(timeZone: string): boolean {
+export function isValidTimeZone(timeZone: string): boolean {
   try {
     new Intl.DateTimeFormat("en", { timeZone });
     return true;
@@ -660,6 +660,9 @@ export function importedCustomerSchema(country?: string | null) {
     .superRefine(requireContact);
 }
 
+/** A zone we can't read never costs anyone the booking: it's as if it weren't sent. */
+const customerTimeZone = z.string().max(64).refine(isValidTimeZone).optional().catch(undefined);
+
 /**
  * An appointment the business books itself: an existing customer, or a new one's details
  * (matched by phone or email like online bookings).
@@ -675,6 +678,8 @@ export const staffBookingSchema = z
     time: timeOfDay,
     customerId: z.string().min(1).optional(),
     customer: customerFields.omit({ notes: true }).superRefine(requireContact).optional(),
+    /** Where the customer is, for online services. */
+    customerTimeZone,
   })
   .refine((booking) => booking.customerId || booking.customer, {
     message: "required",
@@ -782,6 +787,8 @@ export const bookingSchema = z.object({
   giftCode: z.string().max(40).optional(),
   /** On a service where paying online is optional: they chose to pay now. */
   payNow: z.boolean().optional(),
+  /** Where the customer is, for online services. */
+  customerTimeZone,
   /** Honeypot: hidden from people, filled in by bots. Must stay empty. */
   website: z.string().max(0).optional(),
   /** Solved anti-bot puzzle (ALTCHA payload, base64 JSON), one per booking. */

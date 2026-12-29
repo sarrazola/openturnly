@@ -34,6 +34,34 @@ export function formatDate(iso: string, language: string) {
   return new Intl.DateTimeFormat(language, { dateStyle: "medium" }).format(new Date(iso));
 }
 
+/** Cities whose Spanish name isn't the time zone's, which browsers don't translate. */
+const SPANISH_CITIES: Record<string, string> = {
+  "America/Asuncion": "Asunción",
+  "America/Bogota": "Bogotá",
+  "America/Cancun": "Cancún",
+  "America/Havana": "La Habana",
+  "America/Los_Angeles": "Los Ángeles",
+  "America/Merida": "Mérida",
+  "America/Mexico_City": "Ciudad de México",
+  "America/New_York": "Nueva York",
+  "America/Panama": "Panamá",
+  "America/Sao_Paulo": "São Paulo",
+  "Asia/Tokyo": "Tokio",
+  "Europe/Berlin": "Berlín",
+  "Europe/Brussels": "Bruselas",
+  "Europe/Lisbon": "Lisboa",
+  "Europe/London": "Londres",
+  "Europe/Paris": "París",
+  "Europe/Rome": "Roma",
+  "Europe/Zurich": "Zúrich",
+};
+
+/** "America/Mexico_City" → "Ciudad de México", or "Mexico City" in English. */
+export function zoneCity(zone: string, language: string) {
+  const translated = language.startsWith("es") ? SPANISH_CITIES[zone] : undefined;
+  return translated ?? (zone.split("/").at(-1) ?? zone).replaceAll("_", " ");
+}
+
 /** Host shown before the slug, e.g. "reservas.example.com/". */
 export function publicHost() {
   return `${window.location.host}/`;
@@ -60,9 +88,9 @@ export function useTimeZoneOptions(language: string): ComboboxOption[] {
         const countryName = country ? regions.of(country) : undefined;
         return {
           value: zone,
-          label: (zone.split("/").at(-1) ?? zone).replaceAll("_", " "),
+          label: zoneCity(zone, language),
           detail: [countryName, offsetOf(zone, now)].filter(Boolean).join(" · "),
-          keywords: `${zone} ${country ?? ""}`,
+          keywords: `${zone} ${zoneCity(zone, "en")} ${country ?? ""}`,
           sortKey: `${countryName ?? "~"} ${zone}`,
         };
       })

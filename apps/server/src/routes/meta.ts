@@ -8,8 +8,8 @@ export function metaRoutes() {
   return (
     new Hono<AppEnv>()
       .get("/timezones", (c) => {
-        requireUser(c);
-        c.header("Cache-Control", "private, max-age=86400");
+        // Public: customers pick their time zone on the booking page too.
+        c.header("Cache-Control", "public, max-age=86400");
         // { "America/Bogota": "CO", … }: lets the picker search time zones by country.
         return c.json({ countries: timeZoneCountries() });
       })

@@ -144,7 +144,15 @@ type AppointmentLike = {
   meetingUrl?: string | null;
   /** The booking link it came through. */
   bookingLinkName?: string | null;
+  /** Online appointments booked from another time zone: the customer's. */
+  customerTimeZone?: string | null;
 };
+
+/** The same moment on the customer's clock, next to the business's date and time. */
+export function customerClock(instant: number, timeZone: string) {
+  const { date, time } = instantToZoned(instant, timeZone);
+  return { customer_date: date, customer_time: time };
+}
 
 /** An appointment as an agent reads it: local date and times, names and price. */
 export function appointmentView(business: Business, appointment: AppointmentLike) {
@@ -156,6 +164,12 @@ export function appointmentView(business: Business, appointment: AppointmentLike
     weekday: weekdayName(start.date, business.locale),
     time: start.time,
     end_time: end.time,
+    ...(appointment.customerTimeZone
+      ? {
+          ...customerClock(new Date(appointment.startsAt).getTime(), appointment.customerTimeZone),
+          customer_time_zone: appointment.customerTimeZone,
+        }
+      : {}),
     service: appointment.serviceName,
     professional: appointment.resourceName,
     status: appointment.status,

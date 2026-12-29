@@ -10,8 +10,10 @@ import {
   googleCalendarUrl,
   instantToZoned,
   outlookCalendarUrl,
+  parseTime,
   paymentDueNow,
   todayIn,
+  zonedTimeToInstant,
 } from "@openturnly/core";
 import type { TFunction } from "i18next";
 import {
@@ -22,6 +24,7 @@ import {
   ChevronLeft,
   Clock,
   CreditCard,
+  Globe,
   LoaderCircle,
   MapPin,
   RotateCcw,
@@ -30,13 +33,14 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams, useSearchParams } from "react-router";
 import { Avatar } from "../components/avatar.tsx";
 import { BirthDateField } from "../components/birth-date-field.tsx";
 import { BookingBackdrop, isDarkTheme } from "../components/booking-backdrop.tsx";
 import { BookingHeader } from "../components/booking-header.tsx";
+import { Combobox } from "../components/combobox.tsx";
 import { MonthCalendar } from "../components/month-calendar.tsx";
 import { PhoneInput } from "../components/phone-input.tsx";
 import {
@@ -67,6 +71,7 @@ import { brandStyle } from "../lib/brand.ts";
 import { cn } from "../lib/cn.ts";
 import { formatDay, formatDuration } from "../lib/format.ts";
 import { type FieldErrors, fieldMessage, validate } from "../lib/forms.ts";
+import { browserTimeZone, useTimeZoneOptions, zoneCity } from "../lib/locale.ts";
 import { useBookingProof } from "../lib/proof.ts";
 import { useTabBrand } from "../lib/tab-brand.ts";
 
@@ -324,8 +329,12 @@ function BookingWizard({
   const [preferredId, setPreferredId] = useState<string | null>(null);
   // Who they picked among those free at the chosen time, or null for "no preference".
   const [staffId, setStaffId] = useState<string | null>(null);
+  // The chosen time, as the business writes it: what gets booked.
   const [date, setDate] = useState<string | null>(null);
   const [time, setTime] = useState<string | null>(null);
+  // The day open in the calendar, as the customer sees it: far away it can be another date.
+  const [day, setDay] = useState<string | null>(null);
+  const [customerZone, setCustomerZone] = useState(browserTimeZone);
   const [customer, setCustomer] = useState<DraftCustomer>(
     () => readSavedCustomer(slug) ?? EMPTY_CUSTOMER,
   );
@@ -367,12 +376,18 @@ function BookingWizard({
   const resourceId = preferredId ?? staffId;
   const professional = professionals.find((member) => member.id === resourceId);
   const service = services.find((item) => item.id === serviceId);
+  // Online, times are the customer's. In person they're the ones at the business's door.
+  const zone = service?.mode === "online" ? customerZone : business.timezone;
+  const clearTime = () => {
+    setDay(null);
+    setDate(null);
+    setTime(null);
+  };
   /** Picks a service; a different one starts the date, time and person over. */
   const chooseService = (id: string) => {
     if (id !== serviceId) {
       setGift(null);
-      setDate(null);
-      setTime(null);
+      clearTime();
       setPreferredId(null);
       setStaffId(null);
     }
@@ -382,8 +397,7 @@ function BookingWizard({
   const chooseLocation = (id: string) => {
     if (id !== locationId) {
       setServiceId(null);
-      setDate(null);
-      setTime(null);
+      clearTime();
       setPreferredId(null);
       setStaffId(null);
     }
@@ -439,8 +453,7 @@ function BookingWizard({
     setSearchParams(kept, { replace: true });
     if (severalLocations) setLocationId(null);
     setServiceId(null);
-    setDate(null);
-    setTime(null);
+    clearTime();
     setStepIndex(0);
   };
 
@@ -454,6 +467,7 @@ function BookingWizard({
         resourceId,
         date,
         time,
+        ...(service.mode === "online" ? { customerTimeZone: customerZone } : {}),
         customer: details.customer,
         answers: Object.fromEntries(details.answers.map((answer) => [answer.id, answer.value])),
         ...(gift ? { giftCode: gift.code } : {}),
@@ -485,7 +499,7 @@ function BookingWizard({
           }
           if (code === "already_booked" && error instanceof ApiError) {
             // The same person already has an appointment at that time: say which one.
-            const when = instantToZoned(Date.parse(error.fields.startsAt ?? ""), business.timezone);
+            const when = instantToZoned(Date.parse(error.fields.startsAt ?? ""), zone);
             setNotice(
               t("booking.errors.already_booked", {
                 date: `${formatDay(when.date, locale)} · ${when.time}`,
@@ -560,6 +574,7 @@ function BookingWizard({
         <BookingDone
           appointment={booked}
           business={{ slug, name: business.name, phone: business.phone }}
+          timeZone={business.timezone}
           showLocation={severalLocations}
           t={t}
           locale={locale}
@@ -729,15 +744,19 @@ function BookingWizard({
             }}
             staffId={staffId}
             onStaff={setStaffId}
-            date={date}
-            time={time}
-            onDate={(value) => {
-              setDate(value);
-              setTime(null);
+            zone={zone}
+            onZone={service.mode === "online" ? setCustomerZone : null}
+            day={day}
+            onDay={(value) => {
+              clearTime();
+              setDay(value);
               setStaffId(null);
             }}
-            onTime={(value) => {
-              setTime(value);
+            chosen={date && time ? { date, time } : null}
+            onTime={(slot) => {
+              setDay(slot.day);
+              setDate(slot.date);
+              setTime(slot.time);
               setStaffId(null);
             }}
             t={t}
@@ -793,7 +812,13 @@ function BookingWizard({
                       },
                     ]
                   : []),
-              { label: t("booking.date"), value: `${formatDay(date, locale)} · ${time}` },
+              {
+                label: t("booking.date"),
+                value: formatMoment(slotInstant({ date, time }, business.timezone), zone, locale),
+              },
+              ...(zone !== business.timezone
+                ? [{ label: t("booking.timeZone"), value: zoneCity(zone, locale) }]
+                : []),
               ...(professional || team.length > 1
                 ? [
                     {
@@ -1379,6 +1404,64 @@ function TeamPicker({
   );
 }
 
+/** A free time as the business writes it: what gets booked. */
+type BusinessTime = { date: string; time: string };
+/** The same time as the customer reads it, on their own day and clock. */
+type ShownSlot = BusinessTime & { day: string; shown: string };
+
+function slotInstant({ date, time }: BusinessTime, timeZone: string) {
+  return zonedTimeToInstant(date, parseTime(time), timeZone);
+}
+
+/** "Lunes, 4 de enero · 16:00", on the clock of `timeZone`. */
+function formatMoment(instant: number, timeZone: string, locale: string) {
+  const { date, time } = instantToZoned(instant, timeZone);
+  return `${formatDay(date, locale)} · ${time}`;
+}
+
+/** Whether the customer's device is on another clock than `timeZone`. */
+function awayFrom(timeZone: string) {
+  const now = Date.now();
+  const here = instantToZoned(now, browserTimeZone());
+  const there = instantToZoned(now, timeZone);
+  return here.date !== there.date || here.time !== there.time;
+}
+
+/** Which clock an online service's times are on: the customer's device's, until they say. */
+function TimeZonePicker({
+  value,
+  onChange,
+  t,
+  locale,
+}: {
+  value: string;
+  onChange: (zone: string) => void;
+  t: T;
+  locale: string;
+}) {
+  const id = useId();
+  const zones = useTimeZoneOptions(locale);
+  return (
+    <div className="mt-6">
+      <label
+        htmlFor={id}
+        className="mb-1.5 flex items-center gap-1.5 text-[13px] font-medium text-zinc-600"
+      >
+        <Globe className="size-3.5" aria-hidden />
+        {t("booking.timeZone")}
+      </label>
+      <Combobox
+        id={id}
+        value={value}
+        onChange={onChange}
+        options={zones}
+        searchPlaceholder={t("booking.searchTimeZone")}
+        emptyText={t("booking.noTimeZones")}
+      />
+    </div>
+  );
+}
+
 function DateTimeStep({
   slug,
   catalog,
@@ -1389,9 +1472,11 @@ function DateTimeStep({
   onPreferred,
   staffId,
   onStaff,
-  date,
-  time,
-  onDate,
+  zone,
+  onZone,
+  day,
+  onDay,
+  chosen,
   onTime,
   t,
   locale,
@@ -1406,20 +1491,33 @@ function DateTimeStep({
   onPreferred: (id: string | null) => void;
   staffId: string | null;
   onStaff: (id: string | null) => void;
-  date: string | null;
-  time: string | null;
-  onDate: (date: string) => void;
-  onTime: (time: string) => void;
+  /** The time zone times are shown in. */
+  zone: string;
+  /** Lets the customer change it; null when only the business's makes sense. */
+  onZone: ((zone: string) => void) | null;
+  /** The day open in the calendar, in `zone`. */
+  day: string | null;
+  onDay: (day: string) => void;
+  /** The chosen time, as the business writes it. */
+  chosen: BusinessTime | null;
+  onTime: (slot: ShownSlot) => void;
   t: T;
   locale: string;
 }) {
+  const home = catalog.business.timezone;
   const today = todayIn(catalog.business.timezone);
   const lastDate = addDays(today, catalog.business.maxAdvanceDays);
-  const [month, setMonth] = useState((date ?? today).slice(0, 7));
+  // The same limits on the customer's calendar.
+  const firstDay = todayIn(zone);
+  const lastDay = instantToZoned(slotInstant({ date: lastDate, time: "23:59" }, home), zone).date;
+  const [month, setMonth] = useState((day ?? firstDay).slice(0, 7));
 
+  // In another time zone, the month's edges hold times from the business's days around it.
+  const margin = zone === home ? 0 : 1;
   const nextMonth = addDays(`${month}-01`, 40).slice(0, 7);
-  const from = `${month}-01` < today ? today : `${month}-01`;
-  const lastOfMonth = addDays(`${nextMonth}-01`, -1);
+  const firstOfMonth = addDays(`${month}-01`, -margin);
+  const from = firstOfMonth < today ? today : firstOfMonth;
+  const lastOfMonth = addDays(`${nextMonth}-01`, margin - 1);
   const to = lastOfMonth > lastDate ? lastDate : lastOfMonth;
 
   const availability = useAvailability(slug, {
@@ -1430,25 +1528,48 @@ function DateTimeStep({
     to,
     link: catalog.link?.slug ?? null,
   });
-  const days = availability.data?.days ?? {};
-  const available = useMemo(() => new Set(Object.keys(days)), [days]);
-  const times = date ? (days[date] ?? []) : [];
+  /** The month's free times by day, both as the customer's clock says them. */
+  const days = useMemo(() => {
+    const shown = new Map<string, ShownSlot[]>();
+    for (const [date, times] of Object.entries(availability.data?.days ?? {}).sort()) {
+      for (const time of times) {
+        const own = instantToZoned(slotInstant({ date, time }, home), zone);
+        if (!own.date.startsWith(month)) continue;
+        const slot = { date, time, day: own.date, shown: own.time };
+        shown.set(own.date, [...(shown.get(own.date) ?? []), slot]);
+      }
+    }
+    return shown;
+  }, [availability.data, home, zone, month]);
+  const available = useMemo(() => new Set(days.keys()), [days]);
+  const times = (day && days.get(day)) || [];
+  const isChosen = (slot: ShownSlot) => slot.date === chosen?.date && slot.time === chosen.time;
   // Who is free at the chosen time, in the team's order.
-  const freeIds = date && time ? (availability.data?.staff[date]?.[time] ?? []) : [];
+  const freeIds = chosen ? (availability.data?.staff[chosen.date]?.[chosen.time] ?? []) : [];
+  const chosenShown = chosen && instantToZoned(slotInstant(chosen, home), zone).time;
   const free = team.filter((member) => freeIds.includes(member.id));
 
   // Pick the first free day of the month so times show up right away.
   useEffect(() => {
     if (!availability.data) return;
-    if (date && available.has(date)) return;
-    const first = Object.keys(availability.data.days).sort()[0];
-    if (first) onDate(first);
-  }, [availability.data, available, date, onDate]);
+    if (day && available.has(day)) return;
+    const [first] = available;
+    if (first) onDay(first);
+  }, [availability.data, available, day, onDay]);
+
+  /** The chosen time stays chosen: only the clock it's read on changes. */
+  const chooseZone = (value: string) => {
+    onZone?.(value);
+    if (!chosen) return;
+    const own = instantToZoned(slotInstant(chosen, home), value);
+    setMonth(own.date.slice(0, 7));
+    onTime({ ...chosen, day: own.date, shown: own.time });
+  };
 
   // On phones the times are below the calendar: choosing a day brings them into view.
   const timesRef = useRef<HTMLDivElement>(null);
   const chooseDay = (value: string) => {
-    onDate(value);
+    onDay(value);
     if (window.matchMedia("(width < 48rem)").matches) {
       timesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
@@ -1473,49 +1594,59 @@ function DateTimeStep({
           <MonthCalendar
             month={month}
             onMonthChange={setMonth}
-            minMonth={today.slice(0, 7)}
-            maxMonth={lastDate.slice(0, 7)}
+            minMonth={firstDay.slice(0, 7)}
+            maxMonth={lastDay.slice(0, 7)}
             available={available}
-            selected={date}
+            selected={day}
             onSelect={chooseDay}
             loading={availability.isFetching}
             locale={locale}
             labels={{ previous: t("booking.previousMonth"), next: t("booking.nextMonth") }}
           />
+          {onZone ? (
+            <TimeZonePicker value={zone} onChange={chooseZone} t={t} locale={locale} />
+          ) : (
+            awayFrom(home) && (
+              <p className="mt-6 flex items-center gap-1.5 text-[13px] text-zinc-500">
+                <Globe className="size-3.5" aria-hidden />
+                {t("booking.localTimes", { city: zoneCity(home, locale) })}
+              </p>
+            )
+          )}
         </div>
         <div ref={timesRef} className="scroll-mt-4">
           {noTimesThisMonth ? (
             <p className="rounded-xl bg-zinc-50 p-4 text-sm text-zinc-500">
               {t("booking.noTimesMonth")}
             </p>
-          ) : date ? (
+          ) : day ? (
             <>
               <p className="mb-3 text-sm font-medium text-zinc-900 first-letter:uppercase">
-                {formatDay(date, locale)}
+                {formatDay(day, locale)}
               </p>
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-3">
                 {times.map((slot) => (
                   <button
-                    key={slot}
+                    key={`${slot.date} ${slot.time}`}
                     type="button"
                     onClick={() => onTime(slot)}
-                    aria-pressed={slot === time}
+                    aria-pressed={isChosen(slot)}
                     className={cn(
                       "h-12 rounded-xl border text-[15px] font-medium tabular-nums transition-colors sm:h-10 sm:text-sm",
-                      slot === time
+                      isChosen(slot)
                         ? "border-brand-600 bg-brand-600 text-on-brand"
                         : "border-zinc-200 bg-white text-zinc-800 hover:border-brand-300 hover:bg-brand-50/40",
                     )}
                   >
-                    {slot}
+                    {slot.shown}
                   </button>
                 ))}
               </div>
               {/* With "anyone", say who is free at that time and let them choose. */}
-              {time && preferredId === null && free.length > 1 && (
+              {chosenShown && preferredId === null && free.length > 1 && (
                 <div className="mt-5 rounded-2xl bg-zinc-50 p-4">
                   <TeamPicker
-                    label={t("booking.whoAtTime", { time })}
+                    label={t("booking.whoAtTime", { time: chosenShown })}
                     anyLabel={t("booking.anyone")}
                     members={free}
                     value={staffId}
@@ -1523,7 +1654,7 @@ function DateTimeStep({
                   />
                 </div>
               )}
-              {time && preferredId === null && free.length === 1 && (
+              {chosenShown && preferredId === null && free.length === 1 && (
                 <p className="mt-5 rounded-2xl bg-zinc-50 p-4 text-sm text-zinc-600">
                   {t("booking.onlyOneFree", { name: free[0]?.name })}
                 </p>
@@ -1679,6 +1810,7 @@ function PaymentResult({
         appointment={appointment}
         business={business}
         paid={payment.amount}
+        timeZone={timeZone}
         showLocation={showLocation}
         t={t}
         locale={locale}
@@ -1687,7 +1819,8 @@ function PaymentResult({
     );
   }
   if (payment?.status === "pending") {
-    const until = instantToZoned(Date.parse(payment.expiresAt), timeZone).time;
+    // A deadline in a few minutes: on the clock in front of them.
+    const until = instantToZoned(Date.parse(payment.expiresAt), browserTimeZone()).time;
     return (
       <div className="flex flex-col items-center px-5 py-14 text-center sm:px-8">
         <LoaderCircle className="size-9 animate-spin text-brand-600" aria-hidden />
@@ -1828,6 +1961,7 @@ function BookingDone({
   appointment,
   business,
   paid,
+  timeZone,
   showLocation,
   t,
   locale,
@@ -1837,6 +1971,8 @@ function BookingDone({
   business: CalendarBusiness;
   /** How much was paid online, when it was. */
   paid?: number;
+  /** The business's, for appointments that don't have the customer's own. */
+  timeZone: string;
   showLocation: boolean;
   t: T;
   locale: string;
@@ -1900,8 +2036,20 @@ function BookingDone({
                 : []),
             {
               label: t("booking.date"),
-              value: `${formatDay(appointment.date, locale)} · ${appointment.time}`,
+              value: formatMoment(
+                Date.parse(appointment.startsAt),
+                appointment.customerTimeZone ?? timeZone,
+                locale,
+              ),
             },
+            ...(appointment.customerTimeZone
+              ? [
+                  {
+                    label: t("booking.timeZone"),
+                    value: zoneCity(appointment.customerTimeZone, locale),
+                  },
+                ]
+              : []),
             ...(appointment.resourceName
               ? [{ label: t("booking.professional"), value: appointment.resourceName }]
               : []),
