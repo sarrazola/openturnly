@@ -30,7 +30,8 @@ All notable changes to OpenTurnly are documented here. The format follows
 
 - **Professionals can cancel their own appointments** and mark or undo **No-show** on them, on the
   web and in the apps. Once an appointment is charged, only an owner or admin can cancel it.
-- **Customers** lists the newest first, on the web and in the apps, instead of from A to Z.
+- **Customers** lists the newest first, on the web and in the apps, instead of from A to Z. On
+  Android it reads as a card, with a line between people.
 - AI agents send the customer's first and last name apart, in `first_name` and `last_name`; the
   single `name` is gone.
 - **Booking page on phones**: it fills the screen, shows how far along the booking is, shrinks
