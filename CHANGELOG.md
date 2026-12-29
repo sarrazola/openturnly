@@ -15,9 +15,17 @@ All notable changes to OpenTurnly are documented here. The format follows
 - **Busy hours in the calendar**: the hours people have taken in their main Google calendar show
   greyed, with whose they are and never what they're for. Owners and admins see everyone's;
   professionals, their own. A button hides them.
+- **Example text for your questions**: each extra question on the booking form can carry a hint
+  of what to answer. Customers see it greyed in the empty field, and AI agents get it with the
+  question.
 
 ### Changed
 
+- **Booking page on phones**: it fills the screen, shows how far along the booking is, shrinks
+  the header after the first step, and has taller fields and buttons. Choosing a day scrolls to
+  its times.
+- AI agents can answer a question by its text as well as its id, and are told when the question
+  doesn't exist.
 - **My account → Google Calendar** asks whose appointments to send with three plain options:
   **Only mine**, **Whole team** and **Choose**.
 - In a person's main Google calendar, an appointment is titled with the business and the

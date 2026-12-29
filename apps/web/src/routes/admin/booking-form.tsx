@@ -152,6 +152,18 @@ export function BookingFormCard({
                 <Trash2 className="size-4" aria-hidden />
               </Button>
             </div>
+            {question.type !== "select" && (
+              <div className="pl-6">
+                <Input
+                  value={question.placeholder ?? ""}
+                  maxLength={160}
+                  placeholder={t("bookingForm.examplePlaceholder")}
+                  aria-label={t("bookingForm.example")}
+                  onChange={(event) => setQuestion(index, { placeholder: event.target.value })}
+                />
+                <p className="mt-1 text-[13px] text-zinc-500">{t("bookingForm.exampleHint")}</p>
+              </div>
+            )}
             {question.type === "select" && (
               <div className="pl-6">
                 <Input
@@ -283,10 +295,12 @@ export function FormPreview({
               ) : (
                 <div
                   className={cn(
-                    "rounded-md border border-zinc-200 bg-white",
-                    question.type === "textarea" ? "h-12" : "h-7",
+                    "overflow-hidden rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-400",
+                    question.type === "textarea" ? "h-12" : "h-7 truncate",
                   )}
-                />
+                >
+                  {question.placeholder}
+                </div>
               )}
             </div>
           ))}

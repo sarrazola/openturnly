@@ -206,6 +206,47 @@ describe("MCP server", () => {
     expect(cancelled).toMatchObject({ cancelled: true, status: "cancelled" });
   });
 
+  it("passes on the business's questions and keeps the answers with the appointment", async () => {
+    const { app, owner, business, base, haircut, agentKey, saturday } = await shop();
+    const question = {
+      id: "q-goal",
+      label: "Observaciones",
+      placeholder: "Cuéntanos tu objetivo",
+      type: "textarea",
+      required: false,
+      options: [],
+    };
+    await owner.patch(`/api/businesses/${business.id}`, {
+      bookingForm: { phone: "required", email: "optional", questions: [question] },
+    });
+    const agent = await connect(app, agentKey.token);
+    const info = await run(agent, "get_business_info");
+    expect(info.booking_needs.questions).toEqual([question]);
+
+    const book = (time: string, answers: Record<string, string>) =>
+      run(agent, "book_appointment", {
+        service_id: haircut.id,
+        date: saturday,
+        time,
+        customer: { first_name: "Ana", last_name: "Pérez", phone: "+57 300 123 4567" },
+        answers,
+      });
+    // By id or by its text; the same customer can say something else next time.
+    expect(await book("09:00", { "q-goal": "Quiere un cambio" })).toMatchObject({ booked: true });
+    expect(await book("11:00", { observaciones: "Solo la barba" })).toMatchObject({ booked: true });
+    expect((await book("12:00", { notas: "Se perdería" })).error).toMatch(/^question_not_found/);
+
+    const from = new Date().toISOString();
+    const to = new Date(Date.now() + 20 * 86_400_000).toISOString();
+    const agenda = await owner.get(`${base}/appointments?from=${from}&to=${to}`);
+    expect(
+      agenda.body.appointments.map((item: { answers: { value: string }[] }) => item.answers),
+    ).toEqual([
+      [{ id: "q-goal", label: "Observaciones", value: "Quiere un cambio" }],
+      [{ id: "q-goal", label: "Observaciones", value: "Solo la barba" }],
+    ]);
+  });
+
   it("respects how close to the date customers may change appointments", async () => {
     const { app, owner, business, haircut, agentKey, saturday } = await shop();
     const agent = await connect(app, agentKey.token);

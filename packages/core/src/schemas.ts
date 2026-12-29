@@ -285,6 +285,8 @@ export const bookingQuestionSchema = z
   .object({
     id: z.string().regex(/^[a-z0-9-]{1,40}$/),
     label: z.string().trim().min(1).max(80),
+    /** What a good answer looks like: greyed in the empty field, and a guide for AI agents. */
+    placeholder: z.string().trim().max(160).optional(),
     type: z.enum(QUESTION_TYPES),
     required: z.boolean(),
     options: z.array(z.string().trim().min(1).max(60)).max(20).default([]),

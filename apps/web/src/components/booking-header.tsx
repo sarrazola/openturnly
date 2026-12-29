@@ -43,7 +43,7 @@ export function BookingHeader({
       <div
         className={cn(
           "relative overflow-hidden bg-gradient-to-br from-brand-700 to-brand-500",
-          compact ? "h-20" : "h-36 sm:h-52",
+          compact ? "h-20" : "h-40 sm:h-52",
         )}
       >
         {coverUrl && (
@@ -57,7 +57,7 @@ export function BookingHeader({
             "relative z-10 grid place-items-center overflow-hidden bg-white font-semibold text-zinc-800 shadow-lg ring-white",
             compact
               ? "-mt-7 size-14 rounded-xl text-lg ring-[3px]"
-              : "-mt-11 size-20 rounded-2xl text-2xl ring-4 sm:-mt-14 sm:size-24",
+              : "-mt-8 size-16 rounded-2xl text-xl ring-4 sm:-mt-14 sm:size-24 sm:text-2xl",
           )}
         >
           {logoUrl ? (
@@ -71,7 +71,7 @@ export function BookingHeader({
         <h1
           className={cn(
             "font-semibold tracking-tight text-zinc-900",
-            compact ? "mt-2 text-base" : "mt-4 text-2xl sm:text-[30px]",
+            compact ? "mt-2 text-base" : "mt-3 text-[22px] sm:mt-4 sm:text-[30px]",
           )}
         >
           {name}

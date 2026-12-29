@@ -64,6 +64,23 @@ type Catalog = {
 };
 
 /**
+ * Agents sometimes send a question's text instead of its id: both work. An answer to a
+ * question that doesn't exist is refused, so it isn't lost without anyone noticing.
+ */
+function byQuestionId(questions: { id: string; label: string }[], answers: Record<string, string>) {
+  const plain = (text: string) => text.trim().toLowerCase();
+  return Object.fromEntries(
+    Object.entries(answers).map(([key, value]) => {
+      const question =
+        questions.find((item) => item.id === key) ??
+        questions.find((item) => plain(item.label) === plain(key));
+      if (!question) throw new ToolError("question_not_found", { [key]: "not_found" });
+      return [question.id, value];
+    }),
+  );
+}
+
+/**
  * The business's tools for one access key. Agent keys get what a receptionist talking to
  * customers needs; admin keys get the same with the business's own powers, plus managing
  * customers, catalog, hours, the business's details and a summary.
@@ -443,12 +460,20 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
   // --- Appointments ------------------------------------------------------------------
 
   const customerInput = z.object({
-    first_name: z.string().min(1),
-    last_name: z.string().min(1),
+    first_name: z
+      .string()
+      .min(1)
+      .describe("Given names. Split the full name if it comes in one piece"),
+    last_name: z
+      .string()
+      .min(1)
+      .describe("Family names; ask for them if you only have a first name"),
     phone: z
       .string()
       .optional()
-      .describe("Mobile number; local numbers use the business's country"),
+      .describe(
+        "Mobile number with its country code (+57 300 123 4567); without one it's read as the business's country",
+      ),
     email: z.string().optional(),
   });
 
@@ -512,7 +537,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
             .record(z.string(), z.string())
             .optional()
             .describe(
-              "Answers to the business's questions, by question id (see get_business_info)",
+              "Answers to the business's questions, by question id (see booking_needs.questions in get_business_info), up to 1000 characters each. They're about this appointment, not the customer, who can read them. A question's placeholder says what's expected",
             ),
         }),
       },
@@ -531,7 +556,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
             phone: args.customer.phone ?? null,
             email: args.customer.email ?? null,
           },
-          answers: args.answers,
+          answers: args.answers && byQuestionId(business.bookingForm.questions, args.answers),
         });
         return {
           booked: true,

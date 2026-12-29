@@ -113,6 +113,8 @@ export function PublicBookingPage() {
   const locale = catalog.data?.business.locale ?? i18n.resolvedLanguage ?? "es";
   const t = i18n.getFixedT(locale);
   const frame = useEmbedded(embedded && catalog.isSuccess);
+  // Past the first step the header shrinks on phones, to leave the screen to the booking.
+  const [underway, setUnderway] = useState(false);
 
   useEffect(() => {
     if (catalog.data) {
@@ -150,20 +152,49 @@ export function PublicBookingPage() {
   }
   return (
     <div
-      className="relative isolate min-h-screen px-3 py-4 sm:px-6 sm:py-14"
+      className="relative isolate min-h-dvh sm:px-6 sm:py-14"
       style={brandStyle(business.brandColor)}
     >
       <BookingBackdrop fixed theme={business.pageTheme} coverUrl={business.coverUrl} />
       <main
         className={cn(
-          "mx-auto max-w-3xl overflow-clip rounded-3xl bg-white shadow-[0_32px_80px_-24px_rgb(15_15_35/0.35)] ring-1",
-          isDarkTheme(business.pageTheme) ? "ring-white/10" : "ring-zinc-950/5",
+          // On phones it's the whole screen; from there up, a card on the business's background.
+          "mx-auto flex min-h-dvh max-w-3xl flex-col overflow-clip bg-white sm:block sm:min-h-0 sm:rounded-3xl sm:shadow-[0_32px_80px_-24px_rgb(15_15_35/0.35)] sm:ring-1",
+          isDarkTheme(business.pageTheme) ? "sm:ring-white/10" : "sm:ring-zinc-950/5",
         )}
       >
-        <BookingHeader business={business} />
-        <LinkIntro catalog={catalog.data} />
-        <BookingWizard slug={slug} catalog={catalog.data} t={t} locale={locale} />
+        {underway && <BookingBar business={business} />}
+        <div className={underway ? "max-sm:hidden" : undefined}>
+          <BookingHeader business={business} />
+          <LinkIntro catalog={catalog.data} />
+        </div>
+        <BookingWizard
+          slug={slug}
+          catalog={catalog.data}
+          t={t}
+          locale={locale}
+          onUnderway={setUnderway}
+        />
       </main>
+    </div>
+  );
+}
+
+/** Phones, once a service is chosen: who the booking is with, in one line. */
+function BookingBar({ business }: { business: PublicCatalog["business"] }) {
+  return (
+    <div className="flex items-center gap-2.5 border-b border-zinc-100 px-5 py-2.5 sm:hidden">
+      {business.logoUrl ? (
+        <img src={business.logoUrl} alt="" className="size-8 rounded-lg object-cover" />
+      ) : (
+        <span
+          className="grid size-8 place-items-center rounded-lg bg-brand-50 text-sm font-semibold text-brand-700"
+          aria-hidden
+        >
+          {business.name.charAt(0).toUpperCase()}
+        </span>
+      )}
+      <span className="truncate text-[15px] font-semibold text-zinc-900">{business.name}</span>
     </div>
   );
 }
@@ -255,11 +286,14 @@ function BookingWizard({
   catalog,
   t,
   locale,
+  onUnderway,
 }: {
   slug: string;
   catalog: PublicCatalog;
   t: T;
   locale: string;
+  /** Told whether the customer is past the first step. */
+  onUnderway?: (underway: boolean) => void;
 }) {
   const { business, professionals, locations } = catalog;
   // With several locations the customer starts by choosing where. A link to one location
@@ -325,6 +359,9 @@ function BookingWizard({
     const timer = setTimeout(() => setSlowCheck(true), 2_000);
     return () => clearTimeout(timer);
   }, [book.isPending]);
+
+  const underway = stepIndex > 0 || booked !== null || Boolean(paymentId);
+  useEffect(() => onUnderway?.(underway), [onUnderway, underway]);
 
   const step = steps[stepIndex] ?? "service";
   const resourceId = preferredId ?? staffId;
@@ -502,7 +539,7 @@ function BookingWizard({
 
   if (paymentId) {
     return (
-      <div className="mt-6 border-t border-zinc-100">
+      <div className="border-zinc-100 sm:mt-6 sm:border-t">
         <PaymentResult
           slug={slug}
           business={{ slug, name: business.name, phone: business.phone }}
@@ -519,7 +556,7 @@ function BookingWizard({
 
   if (booked) {
     return (
-      <div className="mt-6 border-t border-zinc-100">
+      <div className="border-zinc-100 sm:mt-6 sm:border-t">
         <BookingDone
           appointment={booked}
           business={{ slug, name: business.name, phone: business.phone }}
@@ -548,8 +585,27 @@ function BookingWizard({
   };
 
   return (
-    <section className="mt-6">
-      <ol className="flex items-center gap-1.5 overflow-x-auto border-y border-zinc-100 bg-zinc-50/70 px-5 py-3.5 [scrollbar-width:none] sm:gap-2 sm:px-8">
+    <section
+      className={cn("booking-steps flex flex-1 flex-col sm:mt-6 sm:block", !underway && "mt-5")}
+    >
+      {/* Phones: how far along, across the whole width. The names don't fit. */}
+      <div className="px-5 pt-4 sm:hidden">
+        <div className="flex gap-1.5" aria-hidden>
+          {steps.map((item, index) => (
+            <span
+              key={item}
+              className={cn(
+                "h-1 flex-1 rounded-full transition-colors",
+                index <= stepIndex ? "bg-brand-600" : "bg-zinc-200",
+              )}
+            />
+          ))}
+        </div>
+        <p className="mt-3 text-[13px] font-medium text-zinc-500">
+          {t("booking.stepOf", { current: stepIndex + 1, total: steps.length })}
+        </p>
+      </div>
+      <ol className="hidden items-center gap-2 overflow-x-auto border-y border-zinc-100 bg-zinc-50/70 px-8 py-3.5 [scrollbar-width:none] sm:flex">
         {steps.map((item, index) => {
           const state = index < stepIndex ? "done" : index === stepIndex ? "current" : "todo";
           return (
@@ -592,8 +648,10 @@ function BookingWizard({
         })}
       </ol>
 
-      <div className="px-5 py-6 sm:px-8">
-        <h2 className="mb-5 text-lg font-semibold text-zinc-900">{titles[step]}</h2>
+      <div className="flex-1 px-5 pt-1 pb-8 sm:px-8 sm:py-6">
+        <h2 className="mb-5 text-xl font-semibold tracking-tight text-zinc-900 sm:text-lg sm:tracking-normal">
+          {titles[step]}
+        </h2>
         {notice && (
           <div className="mb-5">
             <Alert>{notice}</Alert>
@@ -826,7 +884,7 @@ function BookingWizard({
       </div>
 
       {stepIndex > 0 && (
-        <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-zinc-100 bg-white/95 px-5 py-4 backdrop-blur sm:px-8">
+        <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-zinc-100 bg-white/95 px-5 py-3 backdrop-blur max-sm:[&>button]:h-12 max-sm:[&>button]:rounded-xl max-sm:[&>button]:text-base max-sm:[&>button:last-child]:flex-1 sm:px-8 sm:py-4">
           <Button variant="secondary" onClick={back}>
             <ChevronLeft className="size-4" aria-hidden />
             {t("common.back")}
@@ -1077,6 +1135,7 @@ function QuestionField({
           <Textarea
             {...props}
             rows={3}
+            placeholder={question.placeholder}
             value={value}
             onChange={(event) => onChange(event.target.value)}
           />
@@ -1110,7 +1169,12 @@ function QuestionField({
             ))}
           </div>
         ) : (
-          <Input {...props} value={value} onChange={(event) => onChange(event.target.value)} />
+          <Input
+            {...props}
+            placeholder={question.placeholder}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+          />
         )
       }
     </Field>
@@ -1379,6 +1443,15 @@ function DateTimeStep({
     if (first) onDate(first);
   }, [availability.data, available, date, onDate]);
 
+  // On phones the times are below the calendar: choosing a day brings them into view.
+  const timesRef = useRef<HTMLDivElement>(null);
+  const chooseDay = (value: string) => {
+    onDate(value);
+    if (window.matchMedia("(width < 48rem)").matches) {
+      timesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
   const noTimesThisMonth = availability.isSuccess && available.size === 0;
 
   return (
@@ -1402,13 +1475,13 @@ function DateTimeStep({
             maxMonth={lastDate.slice(0, 7)}
             available={available}
             selected={date}
-            onSelect={onDate}
+            onSelect={chooseDay}
             loading={availability.isFetching}
             locale={locale}
             labels={{ previous: t("booking.previousMonth"), next: t("booking.nextMonth") }}
           />
         </div>
-        <div>
+        <div ref={timesRef} className="scroll-mt-4">
           {noTimesThisMonth ? (
             <p className="rounded-xl bg-zinc-50 p-4 text-sm text-zinc-500">
               {t("booking.noTimesMonth")}
@@ -1426,7 +1499,7 @@ function DateTimeStep({
                     onClick={() => onTime(slot)}
                     aria-pressed={slot === time}
                     className={cn(
-                      "h-10 rounded-xl border text-sm font-medium tabular-nums transition-colors",
+                      "h-12 rounded-xl border text-[15px] font-medium tabular-nums transition-colors sm:h-10 sm:text-sm",
                       slot === time
                         ? "border-brand-600 bg-brand-600 text-on-brand"
                         : "border-zinc-200 bg-white text-zinc-800 hover:border-brand-300 hover:bg-brand-50/40",
@@ -1480,9 +1553,22 @@ function Summary({
     <div className="overflow-hidden rounded-2xl border border-zinc-200">
       <dl className="divide-y divide-zinc-100">
         {rows.map((row) => (
-          <div key={row.label} className="flex justify-between gap-4 px-5 py-3 text-sm">
+          <div
+            key={row.label}
+            className={cn(
+              "px-4 py-3 text-sm sm:px-5",
+              // A long answer reads better under its question than squeezed beside it.
+              row.value.length > 60 ? "space-y-1" : "flex justify-between gap-4",
+            )}
+          >
             <dt className="text-zinc-500">{row.label}</dt>
-            <dd className="text-right font-medium text-zinc-900 first-letter:uppercase">
+            <dd
+              className={cn(
+                "min-w-0 font-medium break-words whitespace-pre-line text-zinc-900",
+                row.value.length <= 60 && "text-right",
+                !row.value.includes("@") && "first-letter:uppercase",
+              )}
+            >
               {row.value}
             </dd>
           </div>

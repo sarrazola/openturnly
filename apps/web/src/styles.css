@@ -502,3 +502,36 @@ dialog[open]::backdrop {
     animation: none;
   }
 }
+
+/* Booking page on phones: fields tall enough for a thumb, and at 16px, since Safari zooms
+   the page into anything smaller. */
+@media (width < 40rem) {
+  .booking-steps {
+    & :is(input:not([type="radio"], [type="checkbox"]), select) {
+      height: 3rem;
+      font-size: 1rem;
+    }
+
+    & textarea {
+      min-height: 7rem;
+      font-size: 1rem;
+    }
+
+    & .phone-field {
+      height: auto;
+    }
+
+    & .phone-field input {
+      height: calc(3rem - 2px);
+    }
+
+    & :is(input, select, textarea, .phone-field) {
+      border-radius: 0.75rem;
+    }
+
+    & .phone-field > button {
+      border-radius: 0.75rem 0 0 0.75rem;
+      font-size: 1rem;
+    }
+  }
+}

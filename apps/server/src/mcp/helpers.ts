@@ -80,6 +80,8 @@ const EXPLANATIONS: Record<string, string> = {
     "This business has several locations: ask the customer which one and pass its location_id (see get_business_info).",
   location_not_found: "That location doesn't exist or isn't taking bookings. List them again.",
   not_at_location: "That professional doesn't work at that location.",
+  question_not_found:
+    "The business doesn't ask that. Use the ids in booking_needs.questions (see get_business_info).",
   forbidden: "This access key isn't allowed to do that.",
 };
 
