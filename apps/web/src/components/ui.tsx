@@ -241,6 +241,53 @@ export function CopyField({ value, label }: { value: string; label: string }) {
   );
 }
 
+/**
+ * A quiet icon that copies what's in a field, laid over its right end: the field's wrapper is
+ * `relative` and the field leaves it room. `fieldId` is selected on plain http, to copy by hand.
+ */
+export function CopyIcon({
+  value,
+  label,
+  fieldId,
+}: {
+  value: string;
+  label: string;
+  fieldId: string;
+}) {
+  const { t } = useTranslation();
+  const [copied, setCopied] = useState(false);
+  if (!value) return null;
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      (document.getElementById(fieldId) as HTMLInputElement | null)?.select();
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={copy}
+      title={copied ? t("common.copied") : label}
+      aria-label={label}
+      className="absolute top-1 right-1 flex size-7 items-center justify-center rounded text-zinc-400 transition-colors outline-none hover:bg-zinc-100 hover:text-zinc-700 focus-visible:ring-2 focus-visible:ring-brand-500/40"
+    >
+      {copied ? (
+        <Check className="size-3.5 text-emerald-600" aria-hidden />
+      ) : (
+        <Copy className="size-3.5" aria-hidden />
+      )}
+      <span className="sr-only" aria-live="polite">
+        {copied ? t("common.copied") : ""}
+      </span>
+    </button>
+  );
+}
+
 const TIP_WIDTH = 240;
 
 /**

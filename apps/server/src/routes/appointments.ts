@@ -474,14 +474,28 @@ export function appointmentRoutes({ db, automations, notifications, calendar }: 
       })
 
       .post("/:appointmentId/cancel", async (c) => {
+        const business = c.get("business");
+        const access = c.get("access");
+        const appointment = await findAny(business.id, c.req.param("appointmentId"), access);
+        // Undoing a sale is for the business's admins.
+        if (
+          access.role === "professional" &&
+          (await chargedAppointments(db, [appointment.id])).size > 0
+        ) {
+          throw apiError(409, "appointment_paid");
+        }
         const [cancelled] = await db
           .update(appointments)
           .set({ status: "cancelled", cancelledAt: new Date() })
           .where(
             and(
-              eq(appointments.businessId, c.get("business").id),
-              eq(appointments.id, c.req.param("appointmentId")),
+              eq(appointments.businessId, business.id),
+              eq(appointments.id, appointment.id),
               eq(appointments.status, "confirmed"),
+              // Handed to someone else meanwhile: it isn't theirs to cancel any more.
+              access.role === "professional"
+                ? eq(appointments.resourceId, access.resourceId ?? "")
+                : undefined,
             ),
           )
           .returning({ id: appointments.id, status: appointments.status });
@@ -492,17 +506,8 @@ export function appointmentRoutes({ db, automations, notifications, calendar }: 
           return c.json({ appointment: cancelled });
         }
         // Already cancelled: nothing changes and nothing is sent again.
-        const [existing] = await db
-          .select({ id: appointments.id, status: appointments.status })
-          .from(appointments)
-          .where(
-            and(
-              eq(appointments.businessId, c.get("business").id),
-              eq(appointments.id, c.req.param("appointmentId")),
-            ),
-          );
-        if (!existing) throw apiError(404, "appointment_not_found");
-        return c.json({ appointment: existing });
+        const existing = await findAny(business.id, appointment.id, access);
+        return c.json({ appointment: { id: existing.id, status: existing.status } });
       })
   );
 }

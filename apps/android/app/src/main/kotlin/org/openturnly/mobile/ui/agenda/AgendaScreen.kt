@@ -114,6 +114,7 @@ import org.openturnly.mobile.AppModel
 import org.openturnly.mobile.api.Appointment
 import org.openturnly.mobile.localization.AppLocale
 import org.openturnly.mobile.localization.Copy
+import org.openturnly.mobile.rules.AgendaRow
 import org.openturnly.mobile.rules.Appointments
 import org.openturnly.mobile.rules.BusinessTime
 import org.openturnly.mobile.rules.Money
@@ -515,8 +516,8 @@ private fun DayList(
     val zone = model.zone
     val now = agenda.now
     val date = agenda.date
-    val sections = visible?.let { Appointments.group(it, zone) } ?: emptyList()
-    val ordered = sections.flatMap { it.appointments }
+    val sections = visible?.let { Appointments.group(it, zone, agenda.takenOn(date)) } ?: emptyList()
+    val ordered = sections.flatMap { it.rows }
     val line = if (date == today && ordered.isNotEmpty()) Appointments.nowLineAfter(ordered, now) else -1
     val lineAfterId = if (line > 0) ordered[line - 1].id else null
 
@@ -527,7 +528,7 @@ private fun DayList(
                 ErrorState(agenda.error ?: Copy.agenda.loadFailed, { agenda.loadCurrent() })
             }
             visible == null -> item(key = "loading") { AgendaSkeleton() }
-            visible.isEmpty() -> item(key = "empty") {
+            sections.isEmpty() -> item(key = "empty") {
                 if (Appointments.hiddenByFilters(day ?: emptyList(), agenda.professionalId, agenda.locationId, agenda.showCancelled)) {
                     EmptyState(Icons.Outlined.FilterAltOff, Copy.agenda.emptyFiltered, action = Copy.agenda.clearFilters, onAction = { agenda.clearFilters() })
                 } else if (date.isBefore(today)) {
@@ -543,14 +544,17 @@ private fun DayList(
                 if (line == 0) item(key = "now") { NowLine(BusinessTime.time(now, zone), Modifier.animateItem().padding(top = 8.dp)) }
                 sections.forEach { section ->
                     item(key = "section-${section.segment}") { SegmentHeader(section.segment, Appointments.count(section.appointments), Modifier.animateItem()) }
-                    section.appointments.forEach { appointment ->
-                        item(key = appointment.id) {
-                            AppointmentCard(
-                                model, appointment, Modifier.animateItem().padding(bottom = 10.dp),
-                                onCancel = { onCancel(appointment) }, onNoShow = { onNoShow(appointment) },
-                            ) { model.nav.push(Route.AppointmentDetail(appointment)) }
+                    section.rows.forEach { row ->
+                        item(key = row.id) {
+                            when (row) {
+                                is AgendaRow.Booked -> AppointmentCard(
+                                    model, row.appointment, Modifier.animateItem().padding(bottom = 10.dp),
+                                    onCancel = { onCancel(row.appointment) }, onNoShow = { onNoShow(row.appointment) },
+                                ) { model.nav.push(Route.AppointmentDetail(row.appointment)) }
+                                is AgendaRow.Taken -> TakenCard(model, row.time, date, Modifier.animateItem().padding(bottom = 10.dp))
+                            }
                         }
-                        if (appointment.id == lineAfterId) item(key = "now") { NowLine(BusinessTime.time(now, zone), Modifier.animateItem()) }
+                        if (row.id == lineAfterId) item(key = "now") { NowLine(BusinessTime.time(now, zone), Modifier.animateItem()) }
                     }
                 }
             }

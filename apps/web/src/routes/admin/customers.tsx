@@ -21,6 +21,7 @@ import {
   Alert,
   Badge,
   Button,
+  CopyIcon,
   Field,
   Input,
   Select,
@@ -341,25 +342,37 @@ function CustomerForm({
       <p className="-mb-1 text-[13px] text-zinc-500">{t("customers.contactHint")}</p>
       <Field label={t("booking.phone")} error={fieldMessage(t, "phone", errors.phone)}>
         {(props) => (
-          <PhoneInput
-            id={props.id}
-            invalid={Boolean(errors.phone)}
-            value={values.phone}
-            onChange={(phone) => set("phone", phone)}
-            defaultCountry={business.country}
-            locale={i18n.resolvedLanguage ?? "es"}
-            searchPlaceholder={t("booking.searchCountry")}
-          />
+          <div className="relative">
+            <PhoneInput
+              id={props.id}
+              invalid={Boolean(errors.phone)}
+              value={values.phone}
+              onChange={(phone) => set("phone", phone)}
+              defaultCountry={business.country}
+              locale={i18n.resolvedLanguage ?? "es"}
+              searchPlaceholder={t("booking.searchCountry")}
+            />
+            {/* With its country code: "+573001234567". */}
+            <CopyIcon value={values.phone} label={t("customers.copyPhone")} fieldId={props.id} />
+          </div>
         )}
       </Field>
       <Field label={t("booking.email")} error={fieldMessage(t, "email", errors.email)}>
         {(props) => (
-          <Input
-            {...props}
-            type="email"
-            value={values.email}
-            onChange={(event) => set("email", event.target.value)}
-          />
+          <div className="relative">
+            <Input
+              {...props}
+              type="email"
+              value={values.email}
+              onChange={(event) => set("email", event.target.value)}
+              className="pr-9"
+            />
+            <CopyIcon
+              value={values.email.trim()}
+              label={t("customers.copyEmail")}
+              fieldId={props.id}
+            />
+          </div>
         )}
       </Field>
       {/* Advanced: folded away, with what's filled in shown on the closed row. */}

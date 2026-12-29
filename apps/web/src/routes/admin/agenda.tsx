@@ -786,13 +786,18 @@ function AppointmentDetails({
     ...(appointment.resourceName
       ? [{ label: t("booking.professional"), value: appointment.resourceName }]
       : []),
-    {
-      label: t("booking.price"),
-      value:
-        appointment.priceAmount === null
-          ? t("services.priceOnRequest")
-          : formatPrice(appointment.priceAmount, business.currency),
-    },
+    // A free service has no price to show.
+    ...(appointment.priceAmount === 0
+      ? []
+      : [
+          {
+            label: t("booking.price"),
+            value:
+              appointment.priceAmount === null
+                ? t("services.priceOnRequest")
+                : formatPrice(appointment.priceAmount, business.currency),
+          },
+        ]),
     ...(appointment.discountAmount > 0
       ? [
           {
@@ -889,8 +894,8 @@ function AppointmentDetails({
             </Button>
           ) : (
             <>
-              {/* Cancelling is for the business's admins. */}
-              {!isProfessional && (
+              {/* Professionals cancel their own; one that was charged, only admins. */}
+              {!(isProfessional && appointment.sale) && (
                 <Button
                   variant="secondary"
                   className="text-red-600 hover:text-red-700"
@@ -901,7 +906,7 @@ function AppointmentDetails({
                 </Button>
               )}
               {/* Professionals don't see the payment box, where admins have it. */}
-              {isProfessional && started && (
+              {isProfessional && started && !appointment.sale && (
                 <Button variant="secondary" loading={noShows.mark.isPending} onClick={markNoShow}>
                   <UserX className="size-4" aria-hidden />
                   {t("agenda.markNoShow")}

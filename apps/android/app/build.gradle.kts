@@ -28,7 +28,7 @@ android {
         resValue("string", "app_name", brand("BRAND_PRODUCT_NAME"))
         manifestPlaceholders["urlScheme"] = brand("BRAND_URL_SCHEME")
         listOf(
-            "BRAND_PRODUCT_NAME", "BRAND_PRIMARY_COLOR", "BRAND_DEFAULT_SERVER", "BRAND_HOSTED_LABEL",
+            "BRAND_PRODUCT_NAME", "BRAND_URL_SCHEME", "BRAND_PRIMARY_COLOR", "BRAND_DEFAULT_SERVER", "BRAND_HOSTED_LABEL",
             "BRAND_HOSTED_SERVER_TEMPLATE", "BRAND_HOSTED_SIGN_IN", "BRAND_PRIVACY_POLICY_URL_EN",
             "BRAND_PRIVACY_POLICY_URL_ES", "BRAND_SUPPORT_URL_EN", "BRAND_SUPPORT_URL_ES",
             // A brand file without these (an older one) reads them as empty: no push.

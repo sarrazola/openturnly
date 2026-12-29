@@ -255,7 +255,8 @@ export function FormPreview({
         <div className="space-y-3 rounded-xl bg-white p-4 shadow-lg ring-1 shadow-zinc-950/5 ring-zinc-950/5">
           <p className="text-sm font-semibold text-zinc-900">{page("booking.titles.details")}</p>
           <div className="grid grid-cols-2 gap-2">
-            <div className="col-span-2">{field(page("booking.fullName"))}</div>
+            {field(page("booking.firstName"))}
+            {field(page("booking.lastName"))}
             {form.phone !== "hidden" && field(page("booking.phone"), form.phone === "optional")}
             {form.email !== "hidden" && field(page("booking.email"), form.email === "optional")}
             {EXTRA_CUSTOMER_FIELDS.map(

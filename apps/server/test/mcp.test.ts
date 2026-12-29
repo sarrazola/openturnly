@@ -228,7 +228,11 @@ describe("MCP server", () => {
         service_id: haircut.id,
         date: saturday,
         time,
-        customer: { name: "ana maría pérez gómez", phone: "+57 300 123 4567" },
+        customer: {
+          first_name: "ana maría",
+          last_name: "pérez gómez",
+          phone: "+57 300 123 4567",
+        },
         answers,
       });
     // By id or by its text; the same customer can say something else next time.
@@ -242,9 +246,9 @@ describe("MCP server", () => {
       service_id: haircut.id,
       date: saturday,
       time: "12:00",
-      customer: { name: "Leo", phone: "+57 300 765 4321" },
+      customer: { first_name: "Leo", phone: "+57 300 765 4321" },
     });
-    expect(oneName.error).toContain("customer.lastName");
+    expect(oneName.error).toContain("last_name");
 
     const from = new Date().toISOString();
     const to = new Date(Date.now() + 20 * 86_400_000).toISOString();

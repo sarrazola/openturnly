@@ -597,7 +597,7 @@ export const en: Messages<typeof es> = {
   auth: {
     headline: "All your businesses, in one panel.",
     detail:
-      "Run the calendar, customers and team of every location. Each professional signs in to see and move their own appointments.",
+      "Run the calendar, customers and team of every location. Each professional signs in to see, move and cancel their own appointments.",
     preview: {
       today: "Today",
       confirmed: "Confirmed",
@@ -1369,6 +1369,8 @@ export const en: Messages<typeof es> = {
     deleteBody_one: "Their booking will be deleted too. This can't be undone.",
     deleteBody_other: "Their {{count}} bookings will be deleted too. This can't be undone.",
     viewCustomer: "View customer",
+    copyPhone: "Copy mobile with country code",
+    copyEmail: "Copy email",
     contactHint: "Leave at least a phone number or an email.",
     maybeDuplicate: "Is this the same person as {{name}}?",
     samePhone: "Same phone",
@@ -2220,7 +2222,7 @@ export const en: Messages<typeof es> = {
     roles: { admin: "Admin", professional: "Staff" },
     roleHints: {
       admin: "Manages the whole business: calendar, customers, services and settings.",
-      professional: "Sees their own calendar and books or moves their appointments.",
+      professional: "Sees their own calendar and books, moves or cancels their appointments.",
     },
     profile: "Staff profile",
     profileHint: "The calendar this person will see.",
@@ -2263,8 +2265,6 @@ export const en: Messages<typeof es> = {
     revoked: "Invitation cancelled",
   },
   booking: {
-    fullName: "Full name",
-    lastNameMissing: "Add your last name too.",
     online: "Online",
     place: "Place",
     onlinePlace: "Online, on Google Meet",

@@ -207,30 +207,6 @@ export function tidyName(value: string): string {
     .join(" ");
 }
 
-/**
- * "Ana María Pérez Gómez" → given names "Ana María", family names "Pérez Gómez". Forms ask
- * for the name in one field; customers are kept with both parts. With three words the first
- * is the given name. "de", "del", "la"… stay with the word they introduce. One word alone
- * leaves the family name empty.
- */
-export function splitFullName(fullName: string): { firstName: string; lastName: string } {
-  const parts: string[] = [];
-  let particles = "";
-  for (const word of tidyName(fullName).split(" ")) {
-    if (parts.length > 0 && NAME_PARTICLES.has(word.toLowerCase())) {
-      particles += `${word} `;
-    } else {
-      parts.push(particles + word);
-      particles = "";
-    }
-  }
-  const given = parts.length > 3 ? 2 : 1;
-  return {
-    firstName: parts.slice(0, given).join(" "),
-    lastName: `${parts.slice(given).join(" ")} ${particles}`.trim(),
-  };
-}
-
 const personName = z.string().transform(tidyName).pipe(z.string().min(1).max(100));
 const optionalText = (max: number) =>
   z

@@ -11,14 +11,18 @@ their own and send nothing anywhere else: no analytics, no trackers.
 
 ## What each person sees
 
-| Tab       | Admins                                                                                                                                                          | Professionals                                                         |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| Agenda    | Every professional's appointments; the filter button narrows them to one professional or location. Book, move, cancel, mark no-shows, take deposits and charge. | Their own appointments. They book with themselves and move their own. |
-| Customers | Search, history, create and edit.                                                                                                                               | Only when booking.                                                    |
-| Sales     | The day's sales and deposits, totals by payment method, void, counter sales.                                                                                    | —                                                                     |
-| More      | The booking link and its QR code, reports, a shortcut to the web admin and their account.                                                                       | The booking link and their account.                                   |
+| Tab       | Admins                                                                                                                                                          | Professionals                                                                                       |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Agenda    | Every professional's appointments; the filter button narrows them to one professional or location. Book, move, cancel, mark no-shows, take deposits and charge. | Their own appointments. They book with themselves, and move, cancel and mark no-shows on their own. |
+| Customers | Search, history, create and edit.                                                                                                                               | Only when booking.                                                                                  |
+| Sales     | The day's sales and deposits, totals by payment method, void, counter sales.                                                                                    | —                                                                                                   |
+| More      | The booking link and its QR code, reports, a shortcut to the web admin and their account.                                                                       | The booking link and their account.                                                                 |
 
 The server decides what each role may do. The apps only hide what the server would refuse.
+
+Among the appointments, the agenda shows greyed the [blocked hours](google-calendar.md#blocked-hours)
+and the [busy hours](google-calendar.md#busy-hours-in-the-main-calendar) of people's main Google
+calendars. Both are changed on the web or in Google, not in the apps.
 
 Everything else is done in the web admin: opening hours, closures and holidays, services, staff
 and team access, the cash register, inventory, gift cards, the business's details and booking
@@ -45,6 +49,13 @@ A bell in the agenda lists appointments booked, moved and cancelled, and counts 
 the app's icon shows the same number. A build with its own push credentials can also receive them
 as push notifications, with a switch in "My account" to turn them off on that phone. See
 [push-notifications.md](push-notifications.md).
+
+## Google Calendar
+
+When the server has [Google Calendar](google-calendar.md) set up, "My account" has **Connect
+Google Calendar**. It opens Google's consent screen in the phone's browser, never inside the app,
+and comes back to the app when it's done. Choosing which appointments go there, and
+disconnecting, stay on the web.
 
 ## Building them
 

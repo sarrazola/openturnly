@@ -452,8 +452,8 @@ export const es = {
       },
       customer: {
         name: "Nombre completo",
-        first_name: "Nombre",
-        last_name: "Apellido",
+        first_name: "Nombres",
+        last_name: "Apellidos",
         phone: "Celular",
         phone_digits: "Celular solo dígitos",
         email: "Email",
@@ -595,7 +595,7 @@ export const es = {
   auth: {
     headline: "Todos tus negocios, en un solo panel.",
     detail:
-      "Administra la agenda, los clientes y el equipo de cada sede. Cada profesional entra a ver y mover sus propias citas.",
+      "Administra la agenda, los clientes y el equipo de cada sede. Cada profesional entra a ver, mover y cancelar sus propias citas.",
     preview: {
       today: "Hoy",
       confirmed: "Confirmada",
@@ -1291,7 +1291,7 @@ export const es = {
         },
       },
       exportColumns:
-        "Trae nombre, apellido, celular, email, notas, fecha de nacimiento, documento, género, citas, última visita, próxima cita y desde cuándo es cliente. Puedes editarlo y volver a importarlo para actualizar tus clientes.",
+        "Trae nombres, apellidos, celular, email, notas, fecha de nacimiento, documento, género, citas, última visita, próxima cita y desde cuándo es cliente. Puedes editarlo y volver a importarlo para actualizar tus clientes.",
       exportButton: "Exportar",
       exportFile: "clientes",
       templateFile: "plantilla-clientes",
@@ -1315,13 +1315,13 @@ export const es = {
       noHeader: "sin título",
       skipColumn: "— No importar",
       fields: {
-        firstName: "Nombre",
-        lastName: "Apellido",
+        firstName: "Nombres",
+        lastName: "Apellidos",
         phone: "Celular",
         email: "Email",
         notes: "Notas",
       },
-      wholeNames: "La columna Nombre trae nombre y apellido juntos: sepáralos",
+      wholeNames: "La columna Nombres trae nombres y apellidos juntos: sepáralos",
       existing: "Si el cliente ya existe",
       update: "Actualizar sus datos con los del archivo",
       keep: "Dejarlo como está",
@@ -1380,6 +1380,8 @@ export const es = {
     deleteBody_one: "También se borrará su cita. Esta acción no se puede deshacer.",
     deleteBody_other: "También se borrarán sus {{count}} citas. Esta acción no se puede deshacer.",
     viewCustomer: "Ver cliente",
+    copyPhone: "Copiar celular con indicativo",
+    copyEmail: "Copiar email",
     contactHint: "Deja al menos un celular o un email.",
     maybeDuplicate: "¿Es la misma persona que {{name}}?",
     samePhone: "Mismo celular",
@@ -2239,7 +2241,7 @@ export const es = {
     roles: { admin: "Administrador", professional: "Profesional" },
     roleHints: {
       admin: "Maneja todo el negocio: agenda, clientes, servicios y configuración.",
-      professional: "Ve su propia agenda y agenda o mueve sus citas.",
+      professional: "Ve su propia agenda y agenda, mueve o cancela sus citas.",
     },
     profile: "Perfil de profesional",
     profileHint: "La agenda que verá esta persona.",
@@ -2282,8 +2284,6 @@ export const es = {
     revoked: "Invitación cancelada",
   },
   booking: {
-    fullName: "Nombre y apellido",
-    lastNameMissing: "Escribe también tu apellido.",
     online: "En línea",
     place: "Lugar",
     onlinePlace: "En línea, por Google Meet",
@@ -2331,8 +2331,8 @@ export const es = {
     noTimesMonth: "No quedan horarios disponibles este mes. Revisa el mes siguiente.",
     email: "Email",
     phone: "Celular",
-    firstName: "Nombre",
-    lastName: "Apellido",
+    firstName: "Nombres",
+    lastName: "Apellidos",
     date: "Fecha y hora",
     professional: "Profesional",
     service: "Servicio",

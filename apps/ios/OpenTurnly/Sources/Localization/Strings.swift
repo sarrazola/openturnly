@@ -173,6 +173,10 @@ enum L {
         static var nextWeek: String { tr("Next week", "Semana siguiente") }
         static var yourAgenda: String { tr("Your appointments", "Tus citas") }
         static var loadFailed: String { tr("Couldn't load the calendar", "No se pudo cargar la agenda") }
+        static var busy: String { tr("Busy", "Ocupado") }
+        static var blocked: String { tr("Blocked", "Bloqueado") }
+        static var allDay: String { tr("All day", "Todo el día") }
+        static var wholeBusiness: String { tr("The whole business", "Todo el negocio") }
     }
 
     enum Status {
@@ -228,8 +232,8 @@ enum L {
         static var joinMeeting: String { tr("Join", "Unirse") }
         static var meetingMissing: String {
             tr(
-                "This appointment is online and has no video call yet: it's made once the staff member connects Google Calendar in My account on the web.",
-                "Esta cita es en línea y aún no tiene videollamada: se crea cuando el profesional conecta Google Calendar en Mi cuenta, en la web."
+                "This appointment is online and has no video call yet: it's made once the staff member connects Google Calendar in My account.",
+                "Esta cita es en línea y aún no tiene videollamada: se crea cuando el profesional conecta Google Calendar en Mi cuenta."
             )
         }
         static var customerNotesHint: String {
@@ -380,8 +384,8 @@ enum L {
         static var changeCustomer: String { tr("Pick another customer", "Elegir otro cliente") }
         static var change: String { tr("Change", "Cambiar") }
         static var pickCustomer: String { tr("Choose a customer or create a new one.", "Elige un cliente o crea uno nuevo.") }
-        static var firstName: String { tr("First name", "Nombre") }
-        static var lastName: String { tr("Last name", "Apellido") }
+        static var firstName: String { tr("First name", "Nombres") }
+        static var lastName: String { tr("Last name", "Apellidos") }
         static var contactHint: String { tr("Leave at least a mobile or an email.", "Deja al menos un celular o un email.") }
         static var firstNameRequired: String { tr("Write the first name.", "Escribe el nombre.") }
         static var lastNameRequired: String { tr("Write the last name.", "Escribe el apellido.") }
@@ -657,6 +661,40 @@ enum L {
         static var role: String { tr("Role", "Rol") }
         static var installOwner: String { tr("Administrator", "Administrador") }
         static var appearance: String { tr("The app follows your phone's light or dark mode.", "La app sigue el modo claro u oscuro de tu teléfono.") }
+    }
+
+    enum Calendar {
+        static var connected: String { tr("Connected", "Conectado") }
+        static var disconnected: String { tr("Disconnected", "Desconectado") }
+        static var connect: String { tr("Connect Google Calendar", "Conectar Google Calendar") }
+        static var reconnect: String { tr("Connect again", "Conectar otra vez") }
+        static var upgrade: String { tr("Use my main calendar", "Usar mi calendario principal") }
+        static var done: String { tr("Google Calendar connected", "Google Calendar conectado") }
+        static var denied: String { tr("You didn't give the permission in Google", "No diste el permiso en Google") }
+        static var failed: String { tr("We couldn't connect Google Calendar. Try again.", "No pudimos conectar Google Calendar. Inténtalo otra vez.") }
+        static var pitch: String {
+            tr("Every appointment booked with you shows up in your Google Calendar, and online services get their Google Meet call.",
+               "Cada cita que agenden contigo queda en tu Google Calendar, y los servicios en línea crean su videollamada de Google Meet.")
+        }
+        static var pitchPrimary: String {
+            tr("Your appointments show up in your main Google calendar, and the hours you already have taken there aren't offered for booking.",
+               "Tus citas aparecen en tu calendario principal de Google, y las horas que ya tengas ocupadas ahí no se ofrecen para reservar.")
+        }
+        static var reconnectHint: String {
+            tr("Google stopped accepting the access. Connect it again to keep getting your appointments.",
+               "Google dejó de aceptar el acceso. Conéctalo otra vez para seguir recibiendo tus citas.")
+        }
+        static var upgradeHint: String {
+            tr("Your appointments can now go to your main calendar, and the hours you have taken there aren't offered. Connect it again to turn it on.",
+               "Ahora tus citas pueden ir a tu calendario principal, y las horas que tengas ocupadas ahí no se ofrecen. Conéctalo otra vez para activarlo.")
+        }
+        static var manageHint: String {
+            tr("Choose which appointments go there, or disconnect it, in My account on the web.",
+               "Elige qué citas van ahí, o desconéctalo, en Mi cuenta en la web.")
+        }
+        static var onTheWeb: String {
+            tr("Connect it in My account on the web.", "Conéctalo en Mi cuenta, en la web.")
+        }
     }
 
     enum Notifications {

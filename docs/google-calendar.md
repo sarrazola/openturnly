@@ -16,7 +16,8 @@ aren't brought back.
 
 ## What people see
 
-- **My account → Google Calendar**: **Connect Google Calendar** opens Google's consent screen.
+- **My account → Google Calendar**, on the web or in the [phone apps](mobile.md#google-calendar):
+  **Connect Google Calendar** opens Google's consent screen. The rest is chosen on the web.
   Once connected, each business the person works in has a switch:
   - a **professional** gets their own appointments;
   - an **owner or admin** gets the whole team's appointments, or only the professionals they
@@ -34,7 +35,9 @@ aren't brought back.
 - [Blocked hours](#blocked-hours) are copied like appointments, to the calendar of whoever
   they belong to.
 - **Disconnect** asks whether to delete what's in Google or keep it (the business calendars or,
-  in the main calendar, the upcoming appointments), and revokes OpenTurnly's access.
+  in the main calendar, the upcoming appointments), and revokes OpenTurnly's access. What's kept
+  in the main calendar is found again when they connect the same account: it's brought up to
+  date, and what was cancelled in between is taken out.
 
 ## Busy hours in the main calendar
 
@@ -47,7 +50,8 @@ doesn't answer, booking goes on with OpenTurnly's own agenda.
 
 Those hours also show greyed in the calendar, as **Busy** with the professional's name: owners
 and admins see everyone's, professionals only their own. Titles, descriptions and guests aren't
-asked for, so nobody sees what they are. They're changed in Google, and the **Google Calendar** button hides
+asked for, so nobody sees what they are; only the hidden mark OpenTurnly leaves on the events it
+writes, to know them. They're changed in Google, and the **Google Calendar** button hides
 them.
 
 Each person can turn it off per business in **My account**: **Don't offer my busy hours**.

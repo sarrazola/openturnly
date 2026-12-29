@@ -1,5 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import { addDays, slotsBetween, splitFullName, todayIn, visibleSlots } from "@openturnly/core";
+import { addDays, slotsBetween, todayIn, visibleSlots } from "@openturnly/core";
 import { and, asc, eq, gte, isNull, lte } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -319,7 +319,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
               : `Yes, up to ${business.customerChangeNoticeMin} minutes before the appointment, with the booking code and their phone or email.`,
         },
         booking_needs: {
-          name: "full name: given and family names",
+          name: "first and last name, sent apart as first_name and last_name",
           phone: form.phone,
           email: form.email,
           questions: form.questions,
@@ -460,12 +460,14 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
   // --- Appointments ------------------------------------------------------------------
 
   const customerInput = z.object({
-    name: z
+    first_name: z.string().trim().min(1).describe("Given names only: Juan Pablo"),
+    last_name: z
       .string()
-      .optional()
-      .describe("Full name, given and family names: ask for the family name if it's missing"),
-    first_name: z.string().optional().describe("Instead of name, when you have them apart"),
-    last_name: z.string().optional().describe("Goes with first_name"),
+      .trim()
+      .min(1)
+      .describe(
+        "Family names only: Ortiz Gómez. Someone may give their full name in one go: send its two parts apart, and ask for the family name if it's missing",
+      ),
     phone: z
       .string()
       .optional()
@@ -474,15 +476,6 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       ),
     email: z.string().optional(),
   });
-  /** The two parts customers are kept with, from either way of sending the name. */
-  const nameOf = (customer: z.infer<typeof customerInput>) => {
-    const parts = customer.name ? splitFullName(customer.name) : null;
-    return {
-      firstName: customer.first_name || (parts?.firstName ?? ""),
-      lastName: customer.last_name || (parts?.lastName ?? ""),
-    };
-  };
-
   if (admin) {
     tool(
       "book_appointment",
@@ -514,7 +507,8 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
               ? { customerId: args.customer_id }
               : {
                   customer: args.customer && {
-                    ...nameOf(args.customer),
+                    firstName: args.customer.first_name,
+                    lastName: args.customer.last_name,
                     phone: fullPhone(business, args.customer.phone) ?? null,
                     email: args.customer.email ?? null,
                   },
@@ -556,7 +550,8 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
           date: args.date,
           time: args.time,
           customer: {
-            ...nameOf(args.customer),
+            firstName: args.customer.first_name,
+            lastName: args.customer.last_name,
             phone: args.customer.phone ?? null,
             email: args.customer.email ?? null,
           },

@@ -10,6 +10,8 @@ final class AgendaModel {
     var selected: LocalDate
     var filter = AgendaRules.Filter()
     private(set) var weeks: [LocalDate: [Appointment]] = [:]
+    /// Busy hours from people's Google calendars and blocked time, by week.
+    private(set) var taken: [LocalDate: [TakenTime]] = [:]
     private(set) var loadingWeek: LocalDate?
     var error: Error?
 
@@ -23,7 +25,22 @@ final class AgendaModel {
 
     func load(_ workspace: Workspace, force: Bool = false) async {
         let week = weekStart
-        if !force, weeks[week] != nil { return }
+        if force || weeks[week] == nil { await loadAppointments(workspace, week: week) }
+        // After the appointments, which don't wait for Google's answer.
+        if force || taken[week] == nil { await loadTaken(workspace, week: week) }
+    }
+
+    /// What can't be read (an older server, no connection) is left as it was.
+    private func loadTaken(_ workspace: Workspace, week: LocalDate) async {
+        let range = workspace.clock.range(week, through: week.adding(days: 6))
+        async let busy = try? workspace.api.outsideBusy(workspace.id, from: range.from, to: range.to)
+        async let blocks = try? workspace.api.timeBlocks(workspace.id, from: range.from, to: range.to)
+        let (outside, blocked) = await (busy, blocks)
+        guard outside != nil || blocked != nil else { return }
+        taken[week] = (outside ?? []).map { TakenTime($0) } + (blocked ?? []).map { TakenTime($0) }
+    }
+
+    private func loadAppointments(_ workspace: Workspace, week: LocalDate) async {
         loadingWeek = week
         defer { if loadingWeek == week { loadingWeek = nil } }
         do {
@@ -46,6 +63,11 @@ final class AgendaModel {
 
     func visible(on day: LocalDate, clock: BusinessClock) -> [Appointment] {
         AgendaRules.apply(filter, to: all(on: day, clock: clock))
+    }
+
+    func taken(on day: LocalDate, _ workspace: Workspace) -> [TakenTime] {
+        let list = TakenRules.on(day, taken[day.startOfWeek(firstWeekday: 1)] ?? [], clock: workspace.clock)
+        return TakenRules.apply(filter, to: list, atLocation: workspace.location(filter.locationId)?.resourceIds)
     }
 
     /// Days of the loaded week with something booked (after the filters).
@@ -97,7 +119,7 @@ struct AgendaView: View {
         let today = clock.today(now: now)
         let day = model.selected
         let items = model.visible(on: day, clock: clock)
-        let segments = AgendaRules.segments(items, clock: clock)
+        let segments = AgendaRules.segments(items, taken: model.taken(on: day, workspace), clock: clock)
         let line = day == today ? AgendaRules.nowLine(segments, now: now) : nil
         List {
             DayHeader(day: day, today: today, items: items, now: now, showMoney: workspace.isAdmin)
@@ -107,7 +129,7 @@ struct AgendaView: View {
             } else if let error = model.error, model.all(on: day, clock: clock).isEmpty {
                 ErrorState(message: ErrorText.message(error, fallback: L.Agenda.loadFailed)) { Task { await model.load(workspace, force: true) } }
                     .plainRow()
-            } else if items.isEmpty {
+            } else if segments.isEmpty {
                 emptyState(model, today: today)
                     .plainRow()
             } else {
@@ -115,19 +137,24 @@ struct AgendaView: View {
                 ForEach(segments, id: \.segment) { group in
                     // Plain rows rather than sticky section headers, which would float over the cards.
                     // Counted like the day's summary: no-shows and cancelled ones are listed, not counted.
-                    SegmentHeader(segment: group.segment, count: AgendaRules.count(group.items))
+                    SegmentHeader(segment: group.segment, count: AgendaRules.count(group.items.compactMap(\.appointment)))
                         .plainRow(top: 10, bottom: 2)
-                    ForEach(group.items) { appointment in
-                        AppointmentCard(appointment: appointment, now: now)
-                            .background {
-                                // A hidden link keeps the card free of the list's disclosure chevron.
-                                NavigationLink(value: Route.appointment(appointment)) { EmptyView() }.opacity(0)
-                            }
-                            .plainRow(top: 5, bottom: 5)
-                            .swipeActions(edge: .leading, allowsFullSwipe: true) { leadingActions(appointment) }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) { trailingActions(appointment) }
-                            .contextMenu { menu(appointment) }
-                        if line == .after(appointment.id) {
+                    ForEach(group.items) { row in
+                        switch row {
+                        case .appointment(let appointment):
+                            AppointmentCard(appointment: appointment, now: now)
+                                .background {
+                                    // A hidden link keeps the card free of the list's disclosure chevron.
+                                    NavigationLink(value: Route.appointment(appointment)) { EmptyView() }.opacity(0)
+                                }
+                                .plainRow(top: 5, bottom: 5)
+                                .swipeActions(edge: .leading, allowsFullSwipe: true) { leadingActions(appointment) }
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) { trailingActions(appointment) }
+                                .contextMenu { menu(appointment) }
+                        case .taken(let taken):
+                            TakenRow(taken: taken, day: day).plainRow(top: 5, bottom: 5)
+                        }
+                        if line == .after(row.id) {
                             NowLine(time: clock.time(of: now)).plainRow(top: 2, bottom: 2)
                         }
                     }

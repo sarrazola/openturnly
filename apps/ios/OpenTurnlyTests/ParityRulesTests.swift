@@ -73,6 +73,7 @@ final class ParityRulesTests: XCTestCase {
         // A professional sees the price after the booking discount, whatever was paid.
         XCTAssertEqual(AppointmentRules.badge(unpaid, isAdmin: false, now: after), .price(22000))
         XCTAssertEqual(AppointmentRules.badge(Fixtures.appointment(price: 22000, sale: 3), isAdmin: false, now: after), .price(22000))
+        XCTAssertEqual(AppointmentRules.badge(Fixtures.appointment(price: 0), isAdmin: false, now: after), .none, "a free service shows no zero")
     }
 
     func testMoneyCopy() {
@@ -124,9 +125,9 @@ final class ParityRulesTests: XCTestCase {
         XCTAssertTrue(bar(Fixtures.appointment(status: "cancelled"), now: after).isEmpty)
         XCTAssertTrue(bar(Fixtures.appointment(status: "pending_payment"), now: before).isEmpty)
 
-        // Professionals: «Editar cita» full width while confirmed, nothing otherwise.
+        // Professionals: «Editar cita» full width while confirmed, and undoing a no-show.
         XCTAssertEqual(bar(unpaid, admin: false, now: after), .init(secondary: .reschedule, primary: nil))
-        XCTAssertTrue(bar(Fixtures.appointment(status: "no_show"), admin: false, now: after).isEmpty)
+        XCTAssertEqual(bar(Fixtures.appointment(status: "no_show"), admin: false, now: after), .init(secondary: nil, primary: .undoNoShow))
 
         XCTAssertNil(AppointmentRules.chargeAmount(Fixtures.appointment(price: nil)))
     }

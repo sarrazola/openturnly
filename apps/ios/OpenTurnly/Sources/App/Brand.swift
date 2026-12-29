@@ -31,6 +31,13 @@ enum Brand {
         return [display, bundle].compactMap { $0 }.first { !$0.isEmpty } ?? "OpenTurnly"
     }()
 
+    /// This app's own URL scheme (BRAND_URL_SCHEME), where the browser hands Google's answer back.
+    static let urlScheme: String = {
+        let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
+        let schemes = types?.compactMap { $0["CFBundleURLSchemes"] as? [String] }.flatMap { $0 } ?? []
+        return (schemes.first ?? "").lowercased()
+    }()
+
     static let version: String = {
         let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"

@@ -55,7 +55,7 @@ struct AppointmentDetailView: View {
                     answersCard(answers)
                 }
                 detailsCard
-                if isAdmin, !AppointmentRules.listed(actions).isEmpty {
+                if !AppointmentRules.listed(actions).isEmpty {
                     actionsList(AppointmentRules.listed(actions))
                 }
             }

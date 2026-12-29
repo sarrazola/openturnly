@@ -49,9 +49,9 @@ object Appointments {
     fun owed(appointment: Appointment): Long =
         maxOf(0L, (appointment.priceAmount ?: 0L) - appointment.discountAmount - appointment.depositAmount)
 
-    /** The price after the booking's discount, or null when the service has no price. */
+    /** The price after the booking's discount, or null when the service has no price or is free. */
     fun priceAfterDiscount(appointment: Appointment): Long? =
-        appointment.priceAmount?.let { maxOf(0L, it - appointment.discountAmount) }
+        appointment.priceAmount?.takeIf { it > 0 }?.let { maxOf(0L, it - appointment.discountAmount) }
 
     enum class Payment { PAID, COVERED, PARTIAL, UNPAID, NONE }
 
@@ -113,25 +113,24 @@ object Appointments {
     )
 
     /**
-     * Where the "now" line goes in a day's list: after this many cards (in start
-     * order). An appointment that already started, ongoing included, stays above
-     * the line, so the line never lands under a later part of the day's header.
+     * Where the "now" line goes in a day's list: after this many rows (in start
+     * order). What already started, ongoing included, stays above the line, so
+     * the line never lands under a later part of the day's header.
      */
-    fun nowLineAfter(appointments: List<Appointment>, now: Instant = Instant.now()): Int =
-        appointments.count { started(it, now) }
+    fun nowLineAfter(rows: List<AgendaRow>, now: Instant = Instant.now()): Int = rows.count { !it.startsAt.isAfter(now) }
 
     enum class Action { CHARGE, CLOSE_SALE, DEPOSIT, VIEW_SALE, RESCHEDULE, NO_SHOW, UNDO_NO_SHOW, CANCEL, VIEW_CUSTOMER }
 
     /**
      * The actions the web offers for an appointment, narrowed to what the server
-     * lets this person do. Professionals can only move their own appointments:
-     * cancelling, no-shows and charging are for admins (the server answers 403).
+     * lets this person do. Professionals move, cancel and mark no-shows on their
+     * own appointments; money is for admins (the server answers 403).
      * Cancelling is hidden once an appointment is charged; void the sale first.
      */
     fun actions(appointment: Appointment, isAdmin: Boolean, now: Instant = Instant.now()): List<Action> {
         val result = ArrayList<Action>()
         when (appointment.status) {
-            "no_show" -> if (isAdmin) result += Action.UNDO_NO_SHOW
+            "no_show" -> result += Action.UNDO_NO_SHOW
             "confirmed" -> {
                 if (isAdmin) {
                     when (payment(appointment)) {
@@ -139,10 +138,10 @@ object Appointments {
                         Payment.COVERED -> result += Action.CLOSE_SALE
                         else -> { result += Action.CHARGE; result += Action.DEPOSIT }
                     }
-                    if (appointment.sale == null && started(appointment, now)) result += Action.NO_SHOW
                 }
+                if (appointment.sale == null && started(appointment, now)) result += Action.NO_SHOW
                 result += Action.RESCHEDULE
-                if (isAdmin && appointment.sale == null) result += Action.CANCEL
+                if (appointment.sale == null) result += Action.CANCEL
             }
         }
         if (isAdmin && appointment.customer.id.isNotEmpty()) result += Action.VIEW_CUSTOMER
@@ -160,15 +159,19 @@ object Appointments {
         else -> Segment.EVENING
     }
 
-    data class Section(val segment: Segment, val appointments: List<Appointment>)
+    data class Section(val segment: Segment, val rows: List<AgendaRow>) {
+        val appointments: List<Appointment> get() = rows.mapNotNull { (it as? AgendaRow.Booked)?.appointment }
+    }
 
-    /** A day's appointments in start order, in their part of the day (in the business's zone). */
-    fun group(appointments: List<Appointment>, zone: ZoneId): List<Section> {
-        val sorted = appointments.sortedWith(compareBy({ BusinessTime.parse(it.startsAt) }, { BusinessTime.parse(it.endsAt) }, { it.id }))
-        return sorted.groupBy { appointment ->
-            val start = BusinessTime.parse(appointment.startsAt) ?: Instant.EPOCH
-            segment(BusinessTime.localTime(start, zone))
-        }.toSortedMap().map { (segment, items) -> Section(segment, items) }
+    /**
+     * A day's appointments and the time taken by other things, in start order, in
+     * their part of the day (in the business's zone).
+     */
+    fun group(appointments: List<Appointment>, zone: ZoneId, taken: List<TakenTime> = emptyList()): List<Section> {
+        val rows = appointments.map { AgendaRow.Booked(it) } + taken.map { AgendaRow.Taken(it) }
+        return rows.sortedWith(compareBy({ it.startsAt }, { it.endsAt }, { it.id }))
+            .groupBy { segment(BusinessTime.localTime(it.startsAt, zone)) }
+            .toSortedMap().map { (segment, items) -> Section(segment, items) }
     }
 
     /** «Cobrar $ X»: what is still owed, or null when the service has no price («Cobrar» alone). */

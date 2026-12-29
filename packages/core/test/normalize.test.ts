@@ -4,7 +4,6 @@ import {
   bookingDetailsSchema,
   customerAdminSchema,
   DEFAULT_BOOKING_FORM,
-  splitFullName,
   tidyName,
 } from "../src/schemas.ts";
 
@@ -27,17 +26,6 @@ describe("phone numbers", () => {
 });
 
 describe("names", () => {
-  it("typed in one field are split into given and family names", () => {
-    const split = (name: string) => Object.values(splitFullName(name));
-    expect(split("  ana   pérez ")).toEqual(["Ana", "Pérez"]);
-    expect(split("Ana Pérez Gómez")).toEqual(["Ana", "Pérez Gómez"]);
-    expect(split("Ana María Pérez Gómez")).toEqual(["Ana María", "Pérez Gómez"]);
-    expect(split("juan de la cruz")).toEqual(["Juan", "de la Cruz"]);
-    expect(split("María del Carmen Pérez")).toEqual(["María", "del Carmen Pérez"]);
-    expect(split("Ana")).toEqual(["Ana", ""]);
-    expect(split("")).toEqual(["", ""]);
-  });
-
   it("are capitalized when typed all in one case", () => {
     expect(tidyName("  ana   maría ")).toBe("Ana María");
     expect(tidyName("JUAN DE LA CRUZ")).toBe("Juan de la Cruz");

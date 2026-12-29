@@ -28,6 +28,9 @@ object Brand {
 
     val name: String = value(BuildConfig.BRAND_PRODUCT_NAME).ifEmpty { "OpenTurnly" }
 
+    /** This app's own URL scheme, where the browser hands Google's answer back. */
+    val urlScheme: String = value(BuildConfig.BRAND_URL_SCHEME).lowercase()
+
     /** The accent of every screen. Six hex digits in the brand file, without "#". */
     val primaryColorHex: String = value(BuildConfig.BRAND_PRIMARY_COLOR).removePrefix("#").let {
         if (it.length == 6 && it.all { c -> c.isDigit() || c.lowercaseChar() in 'a'..'f' }) "#$it" else DEFAULT_COLOR

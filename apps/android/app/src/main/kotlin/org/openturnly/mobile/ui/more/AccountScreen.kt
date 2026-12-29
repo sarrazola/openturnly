@@ -83,6 +83,7 @@ fun AccountScreen(model: AppModel) {
                 Text(user.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 10.dp))
                 Text(user.email, color = ext.muted)
             }
+            GoogleCalendarSection(model)
             SectionTitle(Copy.account.details)
             AppCard {
                 Field(name, { name = it; errors = errors - "name" }, Copy.common.name, error = errors["name"])

@@ -210,7 +210,7 @@ describe("professionals", () => {
       own.body.appointment.id,
     ]);
 
-    // Moving their own works; someone else's doesn't exist for them; cancelling is the admin's.
+    // Moving their own works; someone else's doesn't exist for them.
     const moved = await pro.patch(`${base}/appointments/${own.body.appointment.id}`, {
       serviceId: haircut.id,
       resourceId: null,
@@ -228,9 +228,47 @@ describe("professionals", () => {
         })
       ).status,
     ).toBe(404);
+    // Same with cancelling and no-shows.
+    const theirs = `${base}/appointments/${forPepe.body.appointment.id}`;
+    expect((await pro.post(`${theirs}/cancel`, {})).status).toBe(404);
+    expect((await pro.post(`${theirs}/no-show`, {})).status).toBe(404);
+    expect((await pro.delete(`${theirs}/no-show`)).status).toBe(404);
+    const mine = `${base}/appointments/${own.body.appointment.id}`;
+    expect((await pro.post(`${mine}/no-show`, {})).body.error.code).toBe("appointment_not_started");
+    const cancelled = await pro.post(`${mine}/cancel`, {});
+    expect([cancelled.status, cancelled.body.appointment.status]).toEqual([200, "cancelled"]);
+    expect((await pro.post(`${mine}/cancel`, {})).body.appointment.status).toBe("cancelled");
+    const after = await owner.get(
+      `${base}/appointments?from=${from}&to=${to}&includeCancelled=true`,
+    );
     expect(
-      (await pro.post(`${base}/appointments/${own.body.appointment.id}/cancel`, {})).status,
-    ).toBe(403);
+      Object.fromEntries(
+        after.body.appointments.map((a: { id: string; status: string }) => [a.id, a.status]),
+      ),
+    ).toEqual({
+      [own.body.appointment.id]: "cancelled",
+      [forPepe.body.appointment.id]: "confirmed",
+    });
+
+    // One that was charged is undone by an admin, with its sale.
+    const paid = (
+      await pro.post(`${base}/appointments`, {
+        serviceId: haircut.id,
+        resourceId: juan.id,
+        date: saturday,
+        time: "10:00",
+        customer: { firstName: "Leo", lastName: "Gómez", phone: "+57 300 000 0002" },
+      })
+    ).body.appointment;
+    const sale = await owner.post(`${base}/sales`, {
+      items: [
+        { kind: "service", serviceId: haircut.id, appointmentId: paid.id, unitPrice: 25_000 },
+      ],
+      payments: [{ method: "cash", amount: 25_000 }],
+    });
+    expect(sale.status).toBe(201);
+    const refused = await pro.post(`${base}/appointments/${paid.id}/cancel`, {});
+    expect([refused.status, refused.body.error.code]).toEqual([409, "appointment_paid"]);
 
     // Free times are only theirs.
     const slots = await pro.get(

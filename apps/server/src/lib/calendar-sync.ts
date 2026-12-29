@@ -34,10 +34,12 @@ import {
   users,
 } from "../db/schema.ts";
 import {
+  copyMark,
   createGoogleCalendarApi,
   type GoogleBusyEvent,
   GoogleError,
   type GoogleEventInput,
+  type GoogleKeptCopy,
   type GrantedTokens,
   PRIMARY_CALENDAR,
   refreshAccessToken,
@@ -145,6 +147,9 @@ type Place = {
   role: "owner" | "admin" | "professional";
   resourceId: string | null;
 };
+
+/** Copies found in a main calendar that nothing here follows, by appointment or block. */
+type KeptCopies = Map<string, GoogleKeptCopy>;
 
 type BlockContext = { block: TimeBlock; business: Business; watchers: Watcher[] };
 
@@ -411,6 +416,7 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       ...(hosting && customer.email
         ? { attendees: [{ email: customer.email, displayName: name }] }
         : {}),
+      extendedProperties: copyMark(business.id, appointment.id),
     };
   };
 
@@ -663,6 +669,7 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
         location: "",
         start: { dateTime: block.startsAt.toISOString(), timeZone: business.timezone },
         end: { dateTime: block.endsAt.toISOString(), timeZone: business.timezone },
+        extendedProperties: copyMark(business.id, block.id),
       };
       const insert = async () =>
         api.insertEvent(token, await ensureCalendar(watcher, business, token), event, {
@@ -743,7 +750,7 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
   };
 
   /** Lines up one person's calendar for a business with its blocked time from now on. */
-  const refreshBlocks = async (watcher: Watcher) => {
+  const refreshBlocks = async (watcher: Watcher, kept: KeptCopies) => {
     const now = new Date();
     const upcoming = await db
       .select()
@@ -757,6 +764,22 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
           wanted.map((block) => ({ targetId: watcher.target.id, blockId: block.id, dueAt: now })),
         )
         .onConflictDoNothing();
+      await inBatches(wanted, async (block) => {
+        const copy = kept.get(block.id);
+        if (!copy) return;
+        const [found] = await db
+          .update(calendarBlockEvents)
+          .set({ externalEventId: copy.id })
+          .where(
+            and(
+              eq(calendarBlockEvents.targetId, watcher.target.id),
+              eq(calendarBlockEvents.blockId, block.id),
+              isNull(calendarBlockEvents.externalEventId),
+            ),
+          )
+          .returning({ id: calendarBlockEvents.id });
+        if (found) kept.delete(block.id);
+      });
     }
     const rows = await db
       .update(calendarBlockEvents)
@@ -764,6 +787,58 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       .where(eq(calendarBlockEvents.targetId, watcher.target.id))
       .returning({ blockId: calendarBlockEvents.blockId });
     for (const row of rows.slice(0, INLINE_BACKFILL)) await syncBlock(row.blockId);
+  };
+
+  // --- Copies left behind ----------------------------------------------------------------
+
+  /**
+   * What's still in someone's main calendar from before they disconnected, by appointment or
+   * block. Copies in use, theirs or of someone else with the same Google account, aren't in it.
+   */
+  const keptCopies = async ({ connection, target }: Watcher): Promise<KeptCopies> => {
+    const kept: KeptCopies = new Map();
+    if (connection.access !== "primary" || connection.status !== "connected") return kept;
+    try {
+      const copies = await api.listCopies(
+        await accessToken(connection),
+        target.businessId,
+        new Date(Date.now() - BACKFILL_PAST_MS),
+      );
+      if (copies.length === 0) return kept;
+      const ids = copies.map((copy) => copy.id);
+      const [events, blocks] = await Promise.all([
+        db
+          .select({ eventId: calendarEvents.externalEventId })
+          .from(calendarEvents)
+          .where(inArray(calendarEvents.externalEventId, ids)),
+        db
+          .select({ eventId: calendarBlockEvents.externalEventId })
+          .from(calendarBlockEvents)
+          .where(inArray(calendarBlockEvents.externalEventId, ids)),
+      ]);
+      const inUse = new Set([...events, ...blocks].map(({ eventId }) => eventId));
+      for (const copy of copies) if (!inUse.has(copy.id)) kept.set(copy.copyOf, copy);
+    } catch (error) {
+      console.error("calendar: could not look for earlier copies", target.id, error);
+    }
+    return kept;
+  };
+
+  /** Takes out the ones nobody expects any more: cancelled, or now another professional's. */
+  const removeKept = async ({ connection }: Watcher, kept: KeptCopies) => {
+    const upcoming = [...kept.values()].filter((copy) => copy.end.getTime() > Date.now());
+    if (upcoming.length === 0) return;
+    const token = await accessToken(connection);
+    await inBatches(upcoming, async (copy) => {
+      try {
+        await api.deleteEvent(token, PRIMARY_CALENDAR, copy.id, copy.withGuest ? "all" : "none");
+      } catch (error) {
+        if (!(error instanceof GoogleError && error.gone)) {
+          console.error("calendar: could not delete an earlier copy", copy.id, error);
+        }
+      }
+    });
+    forgetBusy(connection.id);
   };
 
   // --- When people are busy --------------------------------------------------------------
@@ -856,6 +931,7 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
   const refreshTarget = async (target: CalendarTarget) => {
     const [watcher] = await watchersOf(target.businessId, target.id);
     if (!watcher) return;
+    const kept = await keptCopies(watcher);
     const now = new Date();
     const upcoming = await db
       .select()
@@ -882,6 +958,28 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
           target: [calendarEvents.targetId, calendarEvents.appointmentId],
           set: { dueAt: now, attempts: 0 },
         });
+      await inBatches(wanted, async (appointment) => {
+        const copy = kept.get(appointment.id);
+        if (!copy) return;
+        const [found] = await db
+          .update(calendarEvents)
+          .set({
+            externalEventId: copy.id,
+            // Only its times are known, so it's written again, and the customer hears about it
+            // only if they changed.
+            syncedHash: `${copy.start.toISOString()}|${copy.end.toISOString()}|`,
+            withGuest: copy.withGuest,
+          })
+          .where(
+            and(
+              eq(calendarEvents.targetId, target.id),
+              eq(calendarEvents.appointmentId, appointment.id),
+              isNull(calendarEvents.externalEventId),
+            ),
+          )
+          .returning({ id: calendarEvents.id });
+        if (found) kept.delete(appointment.id);
+      });
     }
     // Copies it shouldn't have anymore (another professional chosen, for example).
     await db
@@ -895,7 +993,8 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       .orderBy(asc(calendarEvents.dueAt))
       .limit(INLINE_BACKFILL);
     for (const row of first) await syncAppointment(row.appointmentId, true);
-    await refreshBlocks(watcher);
+    await refreshBlocks(watcher, kept);
+    await removeKept(watcher, kept);
   };
 
   /** Takes what's still to come out of a main calendar; the past stays, as in any calendar. */
@@ -1189,7 +1288,8 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
             : Number.NaN;
       for (const { resourceId, events } of read) {
         const intervals = events
-          .filter((event) => !skip.has(event.id))
+          // One left from before they connected again isn't in `skip`, but says whose it is.
+          .filter((event) => !skip.has(event.id) && event.businessId !== business.id)
           .map((event) => ({ start: instant(event.start), end: instant(event.end) }))
           .filter((interval) => interval.end > interval.start);
         busy.set(resourceId, [...(busy.get(resourceId) ?? []), ...intervals]);

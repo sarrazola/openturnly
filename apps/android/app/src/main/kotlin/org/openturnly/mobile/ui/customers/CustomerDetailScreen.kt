@@ -273,7 +273,7 @@ private fun VisitSection(model: AppModel, title: String, visits: List<CustomerVi
                     Column(horizontalAlignment = Alignment.End) {
                         val status = Appointments.status(visit.status, visit.startsAt, visit.endsAt, now)
                         StatusChip(status)
-                        visit.priceAmount?.let {
+                        visit.priceAmount?.takeIf { it > 0 }?.let {
                             Text(Money.format(it, model.currency), style = MaterialTheme.typography.labelMedium.tabular, color = ext.muted, modifier = Modifier.padding(top = 4.dp))
                         }
                     }

@@ -42,9 +42,11 @@ final class AppointmentRulesTests: XCTestCase {
         XCTAssertEqual(AppointmentRules.paymentState(appointment), .paid(number: 128))
     }
 
-    func testProfessionalsCanOnlyMoveTheirAppointments() {
-        XCTAssertEqual(AppointmentRules.actions(for: Fixtures.appointment(), isAdmin: false, now: after), [.reschedule])
-        XCTAssertEqual(AppointmentRules.actions(for: Fixtures.appointment(status: "no_show"), isAdmin: false, now: after), [])
+    func testProfessionalsMoveAndCancelTheirAppointments() {
+        XCTAssertEqual(AppointmentRules.actions(for: Fixtures.appointment(), isAdmin: false, now: before), [.reschedule, .cancel])
+        XCTAssertEqual(AppointmentRules.actions(for: Fixtures.appointment(), isAdmin: false, now: after), [.markNoShow, .reschedule, .cancel])
+        XCTAssertEqual(AppointmentRules.actions(for: Fixtures.appointment(sale: 3), isAdmin: false, now: after), [.reschedule], "a charged one is undone by an admin")
+        XCTAssertEqual(AppointmentRules.actions(for: Fixtures.appointment(status: "no_show"), isAdmin: false, now: after), [.undoNoShow])
         XCTAssertEqual(AppointmentRules.actions(for: Fixtures.appointment(status: "cancelled"), isAdmin: false), [])
     }
 

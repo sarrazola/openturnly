@@ -215,7 +215,7 @@ fun AppointmentDetailScreen(model: AppModel, initial: Appointment) {
             }
             // The secondary actions, in the web's order.
             val rows = listOf(Appointments.Action.DEPOSIT, Appointments.Action.NO_SHOW, Appointments.Action.CANCEL).filter { it in actions }
-            if (isAdmin && rows.isNotEmpty()) {
+            if (rows.isNotEmpty()) {
                 Column {
                     SectionTitle(Copy.agenda.actions)
                     AppCard(padding = PaddingValues(vertical = 4.dp)) {

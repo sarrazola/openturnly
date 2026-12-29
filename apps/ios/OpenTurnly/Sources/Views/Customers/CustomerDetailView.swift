@@ -233,7 +233,7 @@ private struct HistoryRow: View {
             Spacer()
             VStack(alignment: .trailing, spacing: 3) {
                 StatusChip(status: status)
-                if let price = item.priceAmount {
+                if let price = item.priceAmount, price > 0 {
                     Text(workspace.money(price)).font(.caption).monospacedDigit().foregroundStyle(Theme.subtle)
                 }
             }

@@ -1,6 +1,7 @@
 import { calendarTargetSchema, ownProfileSchema } from "@openturnly/core";
 import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { Hono } from "hono";
+import { z } from "zod";
 import { businesses, businessMembers, resources } from "../db/schema.ts";
 import { findManagedBusiness } from "../lib/access.ts";
 import {
@@ -17,6 +18,23 @@ import type { Queryable } from "../lib/schedules.ts";
 
 const DEFAULT_RETURN = "/admin/account";
 
+/** The phone app's own URL scheme ("openturnly"), never one a browser opens itself. */
+const appConnectSchema = z.object({
+  scheme: z
+    .string()
+    .regex(/^[a-z][a-z0-9+.-]{1,60}$/)
+    .refine(
+      (scheme) =>
+        !["http", "https", "ws", "wss", "ftp", "file", "data", "blob", "javascript"].includes(
+          scheme,
+        ),
+    ),
+});
+const appFinishSchema = z.object({
+  code: z.string().min(1).max(2000),
+  state: z.string().min(1).max(4000),
+});
+
 /** A path on this install to come back to; anything else goes to the account page. */
 function safeReturn(path: string | undefined) {
   if (!path?.startsWith("/") || path.startsWith("//") || path.includes("\\")) {
@@ -26,7 +44,7 @@ function safeReturn(path: string | undefined) {
 }
 
 /** The person's connected calendar: what it is, and which businesses go to it. */
-export function calendarAccountRoutes({ db, calendar }: Deps) {
+export function calendarAccountRoutes({ db, config, calendar }: Deps) {
   /** The professionals of these businesses that other people are. */
   const othersProfiles = async (tx: Queryable, userId: string, businessIds: string[]) => {
     const rows = await tx
@@ -70,6 +88,8 @@ export function calendarAccountRoutes({ db, calendar }: Deps) {
       available: calendar.available,
       // What connecting gives now: someone connected with less has to connect again to get it.
       access: calendar.access,
+      // This server lets the phone apps connect too (`POST /connect`).
+      connectsFromApp: calendar.available,
       connection: view.connection,
       businesses: view.businesses
         .map((place) => ({
@@ -139,6 +159,40 @@ export function calendarAccountRoutes({ db, calendar }: Deps) {
         return c.json(await overview(user.id));
       })
 
+      /**
+       * Connecting from the phone app: Google's consent screen, to open in the phone's browser.
+       * There's no session in that browser, so the answer goes to the app (its URL scheme), and
+       * the app finishes with its own session.
+       */
+      .post("/connect", async (c) => {
+        const user = requireUser(c);
+        if (!config.google) throw apiError(404, "calendar_not_available");
+        const { scheme } = await parseBody(c, appConnectSchema);
+        const state = signState(config.secret, {
+          userId: user.id,
+          origin: config.appUrl,
+          returnTo: DEFAULT_RETURN,
+          appScheme: scheme,
+        });
+        return c.json({ url: consentUrl(config.google, state) });
+      })
+
+      /** The app's last step: Google's code, from whoever started it. */
+      .post("/connect/finish", async (c) => {
+        const user = requireUser(c);
+        const google = config.google;
+        if (!google) throw apiError(404, "calendar_not_available");
+        const input = await parseBody(c, appFinishSchema);
+        const state = readState(config.secret, input.state);
+        if (!state?.appScheme || state.origin !== config.appUrl || state.userId !== user.id) {
+          throw apiError(400, "calendar_connect_expired");
+        }
+        const outcome = await finishConnecting({ config, calendar }, google, user.id, input.code);
+        if (outcome === "failed") throw apiError(502, "calendar_connect_failed");
+        if (outcome === "calendar_not_allowed") throw apiError(409, "calendar_not_allowed");
+        return c.json(await overview(user.id));
+      })
+
       /** Disconnects; `?calendars=keep` leaves the business calendars in the person's account. */
       .delete("/", async (c) => {
         const user = requireUser(c);
@@ -148,6 +202,30 @@ export function calendarAccountRoutes({ db, calendar }: Deps) {
         return c.json(await overview(user.id));
       })
   );
+}
+
+/** Trades Google's code for access and keeps it for this person. */
+async function finishConnecting(
+  { config, calendar }: Pick<Deps, "config" | "calendar">,
+  google: NonNullable<Deps["config"]["google"]>,
+  userId: string,
+  code: string,
+): Promise<"connected" | "failed" | "calendar_not_allowed"> {
+  let tokens: GrantedTokens;
+  try {
+    tokens = await exchangeCode(config, google, code);
+  } catch (error) {
+    console.error("google: could not finish connecting", error);
+    return "failed";
+  }
+  // Google's consent screen lets people untick the calendar: without it there's nothing to do.
+  const { access } = tokens;
+  if (!access) {
+    await revokeToken(config, tokens.refreshToken);
+    return "calendar_not_allowed";
+  }
+  await calendar.connect(userId, { ...tokens, access });
+  return "connected";
 }
 
 /**
@@ -179,27 +257,20 @@ export function googleConsentRoutes({ config, calendar }: Deps) {
         return c.redirect(`${path}${path.includes("?") ? "&" : "?"}calendar=${outcome}`);
       };
       if (!state || state.origin !== config.appUrl) return back("expired");
+      // Started in the phone app: nothing is kept here, the app finishes with its own session.
+      if (state.appScheme) {
+        const answer = new URLSearchParams({ state: c.req.query("state") ?? "" });
+        const code = c.req.query("code");
+        if (code && !c.req.query("error")) answer.set("code", code);
+        else answer.set("error", c.req.query("error") ? "denied" : "failed");
+        return c.redirect(`${state.appScheme}://calendar?${answer}`);
+      }
       // Only the person who started it, signed in here, can finish it.
       const user = c.get("user");
       if (!user || user.id !== state.userId) return back("signed_out");
       if (c.req.query("error")) return back("denied");
       const code = c.req.query("code");
       if (!code) return back("failed");
-
-      let tokens: GrantedTokens;
-      try {
-        tokens = await exchangeCode(config, google, code);
-      } catch (error) {
-        console.error("google: could not finish connecting", error);
-        return back("failed");
-      }
-      // Google's consent screen lets people untick the calendar: without it there's nothing to do.
-      const { access } = tokens;
-      if (!access) {
-        await revokeToken(config, tokens.refreshToken);
-        return back("calendar_not_allowed");
-      }
-      await calendar.connect(user.id, { ...tokens, access });
-      return back("connected");
+      return back(await finishConnecting({ config, calendar }, google, user.id, code));
     });
 }

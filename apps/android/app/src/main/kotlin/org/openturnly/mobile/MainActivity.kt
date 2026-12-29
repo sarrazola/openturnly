@@ -33,14 +33,28 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // A recreated activity already handled the notification it was opened from.
-        if (savedInstanceState == null) openNotification(intent)
+        if (savedInstanceState == null) opened(intent)
         setContent { OpenTurnlyTheme { RootView(model) } }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        opened(intent)
+    }
+
+    private fun opened(intent: Intent?) {
         openNotification(intent)
+        openLink(intent)
+    }
+
+    /** Google's answer, back from the browser: `<scheme>://calendar?…`. */
+    private fun openLink(intent: Intent?) {
+        val link = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data ?: return
+        if (link.scheme != Brand.urlScheme || link.host != "calendar") return
+        // Used once: a recreated activity must not send it again.
+        intent.data = null
+        model.calendar.answered(link)
     }
 
     /** A tapped notification opens its business, then the appointment it is about. */

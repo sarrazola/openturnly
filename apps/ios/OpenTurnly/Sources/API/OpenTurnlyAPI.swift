@@ -99,6 +99,19 @@ struct OpenTurnlyAPI: Sendable {
         return try await (call("POST", "/api/me/notifications/read", .object(body)) as UnreadTotal).unreadTotal
     }
 
+    // MARK: Google Calendar
+
+    func calendar() async throws -> CalendarOverview { try await get("/api/me/calendar") }
+
+    /// Google's consent screen, whose answer comes back to this app's URL scheme.
+    func calendarConsent(scheme: String) async throws -> URL {
+        try await (call("POST", "/api/me/calendar/connect", ["scheme": .string(scheme)]) as CalendarConsent).url
+    }
+
+    func finishCalendar(code: String, state: String) async throws -> CalendarOverview {
+        try await call("POST", "/api/me/calendar/connect/finish", ["code": .string(code), "state": .string(state)])
+    }
+
     // MARK: Businesses
 
     func businesses() async throws -> [Business] { try await (get("/api/businesses") as BusinessesEnvelope).businesses }
@@ -126,6 +139,15 @@ struct OpenTurnlyAPI: Sendable {
             ("from", instant(from)), ("to", instant(to)), ("includeCancelled", includeCancelled ? "true" : nil),
         ]
         return try await (get(b(business) + "/appointments", query) as AppointmentsEnvelope).appointments
+    }
+
+    /// Hours taken in people's own Google calendars. A professional gets their own.
+    func outsideBusy(_ business: String, from: Date, to: Date) async throws -> [OutsideBusy] {
+        try await (get(b(business) + "/time-blocks/outside", [("from", instant(from)), ("to", instant(to))]) as OutsideBusyEnvelope).busy
+    }
+
+    func timeBlocks(_ business: String, from: Date, to: Date) async throws -> [TimeBlock] {
+        try await (get(b(business) + "/time-blocks", [("from", instant(from)), ("to", instant(to))]) as TimeBlocksEnvelope).blocks
     }
 
     func slots(_ business: String, serviceId: String, date: LocalDate, locationId: String?) async throws -> [Slot] {

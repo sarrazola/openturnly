@@ -160,6 +160,52 @@ data class Appointment(
 @Serializable
 data class AppointmentList(val appointments: List<Appointment> = emptyList())
 
+/** Hours someone has taken in their own Google Calendar: when and whose, never what. */
+@Serializable
+data class OutsideBusy(val resourceId: String? = null, val resourceName: String? = null, val startsAt: String, val endsAt: String)
+
+@Serializable
+data class OutsideBusyList(val busy: List<OutsideBusy> = emptyList())
+
+/** Part of a day without bookings, a person's or (without one) the whole business's. */
+@Serializable
+data class TimeBlock(
+    val id: String,
+    val resourceId: String? = null,
+    val resourceName: String? = null,
+    val startsAt: String,
+    val endsAt: String,
+    val reason: String? = null,
+)
+
+@Serializable
+data class TimeBlockList(val blocks: List<TimeBlock> = emptyList())
+
+/** The signed-in person's own Google Calendar. */
+@Serializable
+data class CalendarOverview(
+    /** Whether the server can connect calendars at all. */
+    val available: Boolean = false,
+    /** What connecting gives now: `primary` (their main calendar) or `separate`. */
+    val access: String? = null,
+    val connection: CalendarConnection? = null,
+    /** Missing on servers where it can only be connected on the web. */
+    val connectsFromApp: Boolean = false,
+)
+
+@Serializable
+data class CalendarConnection(
+    val email: String? = null,
+    val access: String? = null,
+    /** `connected`, or `disconnected` once Google stopped accepting it. */
+    val status: String = "connected",
+) {
+    val isLive: Boolean get() = status == "connected"
+}
+
+@Serializable
+data class CalendarConsent(val url: String)
+
 /** The bare row a create or reschedule answers with; the agenda is reloaded for the full shape. */
 @Serializable
 data class AppointmentRow(val id: String, val code: String = "", val startsAt: String = "", val status: String = "confirmed")

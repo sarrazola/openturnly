@@ -17,6 +17,10 @@ object AgendaCopy {
     val emptyFiltered get() = tr("No appointments match these filters.", "Ninguna cita coincide con estos filtros.")
     val now get() = tr("Now", "Ahora")
     val loadFailed get() = tr("Couldn't load the calendar", "No se pudo cargar la agenda")
+    val busy get() = tr("Busy", "Ocupado")
+    val blocked get() = tr("Blocked", "Bloqueado")
+    val allDay get() = tr("All day", "Todo el día")
+    val wholeBusiness get() = tr("The whole business", "Todo el negocio")
     val newAppointment get() = tr("New appointment", "Nueva cita")
     val pickDay get() = tr("Go to a date", "Ir a una fecha")
     val previousWeek get() = tr("Previous week", "Semana anterior")
@@ -54,8 +58,8 @@ object AgendaCopy {
     val joinMeeting get() = tr("Join", "Unirse")
     val bookingLink get() = tr("Booking link", "Enlace de reserva")
     val meetingMissing get() = tr(
-        "This appointment is online and has no video call yet: it's made once the staff member connects Google Calendar in My account on the web.",
-        "Esta cita es en línea y aún no tiene videollamada: se crea cuando el profesional conecta Google Calendar en Mi cuenta, en la web.",
+        "This appointment is online and has no video call yet: it's made once the staff member connects Google Calendar in My account.",
+        "Esta cita es en línea y aún no tiene videollamada: se crea cuando el profesional conecta Google Calendar en Mi cuenta.",
     )
     val bookedOn get() = tr("Booked on", "Reservada el")
     fun source(source: String, label: String?) = when (source) {

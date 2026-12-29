@@ -35,6 +35,8 @@ const PROFESSIONAL_ROUTES: [string, RegExp][] = [
   ["GET", /^\/appointments\/slots$/],
   ["GET", /^\/appointments\/[^/]+\/slots$/],
   ["PATCH", /^\/appointments\/[^/]+$/],
+  ["POST", /^\/appointments\/[^/]+\/(cancel|no-show)$/],
+  ["DELETE", /^\/appointments\/[^/]+\/no-show$/],
   ["GET", /^\/customers$/],
   ["GET", /^\/services$/],
   ["GET", /^\/professionals$/],

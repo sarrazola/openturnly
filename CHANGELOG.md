@@ -21,9 +21,17 @@ All notable changes to OpenTurnly are documented here. The format follows
 - **Example text for your questions**: each extra question on the booking form can carry a hint
   of what to answer. Customers see it greyed in the empty field, and AI agents get it with the
   question.
+- **Google Calendar in the phone apps**: **My account** connects it, and the agenda shows the
+  busy hours of people's main calendars and the blocked hours, in their place in the day.
+- **Copy a customer's details**: buttons in the customer's form copy the email, and the phone
+  with its country code.
 
 ### Changed
 
+- **Professionals can cancel their own appointments** and mark or undo **No-show** on them, on the
+  web and in the apps. Once an appointment is charged, only an owner or admin can cancel it.
+- AI agents send the customer's first and last name apart, in `first_name` and `last_name`; the
+  single `name` is gone.
 - **Booking page on phones**: it fills the screen, shows how far along the booking is, shrinks
   the header after the first step, and has taller fields and buttons. Choosing a day scrolls to
   its times.
@@ -32,19 +40,21 @@ All notable changes to OpenTurnly are documented here. The format follows
   sign-in page and its admin pages, all titled with its name. Without a logo it stays as it was.
 - Sharing a booking page, or a survey, previews the business's name, description and cover
   instead of the product's name.
-- The booking page asks for the full name in one field, and AI agents can send it in one piece;
-  customers are still kept with given and family names.
 - AI agents can answer a question by its text as well as its id, and are told when the question
   doesn't exist.
 - **My account → Google Calendar** asks whose appointments to send with three plain options:
   **Only mine**, **Whole team** and **Choose**.
 - In a person's main Google calendar, an appointment is titled with the business and the
   customer (“FTE Barber Studio · Ana Pérez”); the service stays in its description.
-- A service priced at 0 shows no price on the booking page, in its summary or in the customer's
-  calendar event, instead of a zero.
+- A service priced at 0 shows no price on the booking page, in its summary, in the customer's
+  calendar event or in the agenda, on the web and in the apps, instead of a zero.
 
 ### Fixed
 
+- Connecting a main Google calendar again, after disconnecting and keeping the appointments
+  there, wrote them twice, and the old copies kept their hours taken. Now they're found and
+  followed again, and those cancelled in between are taken out. Copies left before this version
+  can't be recognised: delete them in Google.
 - Turning a business on in **My account → Google Calendar** highlighted "Whole team" for someone
   who gets only their own appointments.
 - The month view's columns say the weekday, without a date that wasn't theirs.

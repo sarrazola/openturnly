@@ -31,6 +31,7 @@ type FakeEvent = {
   status?: string;
   transparency?: string;
   eventType?: string;
+  extendedProperties?: { private?: Record<string, string> };
 };
 
 /** Stands in for Google: tokens, calendars and events, with switches to make it fail. */
@@ -139,8 +140,16 @@ async function fakeGoogle() {
         const eventId = eventsMatch[2] ? decodeURIComponent(eventsMatch[2]) : null;
         if (!eventId && req.method === "GET") {
           if (state.failReads) return reply(503, { error: { message: "backend error" } });
+          const tags = url.searchParams.getAll("privateExtendedProperty");
           return reply(200, {
-            items: [...events.values()].filter((event) => event.calendarId === calendarId),
+            items: [...events.values()].filter(
+              (event) =>
+                event.calendarId === calendarId &&
+                tags.every((tag) => {
+                  const [key = "", value] = tag.split("=");
+                  return event.extendedProperties?.private?.[key] === value;
+                }),
+            ),
           });
         }
         if (!eventId && req.method === "POST") {
@@ -332,6 +341,78 @@ describe("connecting a calendar", () => {
     expect((await connect(owner, "code-owner", "//evil.example")).location).toBe(
       "/admin/account?calendar=connected",
     );
+  });
+});
+
+describe("connecting from the phone app", () => {
+  const begin = async (client: Awaited<ReturnType<typeof shop>>["owner"]) => {
+    const { body } = await client.post("/api/me/calendar/connect", { scheme: "openturnly" });
+    const state = new URL(body.url).searchParams.get("state") ?? "";
+    return { url: body.url as string, state };
+  };
+  const answer = (query: Record<string, string>) =>
+    `/api/integrations/google/callback?${new URLSearchParams(query)}`;
+
+  it("hands Google's answer to the app, which finishes with its own session", async () => {
+    const { app, owner } = await shop();
+    const { url, state } = await begin(owner);
+    expect(new URL(url).origin).toBe("https://accounts.google.com");
+
+    // The phone's browser has no session, and nothing is connected by getting here.
+    const browser = app.client();
+    const back = await browser.raw("GET", answer({ code: "code-owner", state }));
+    const location = back.headers.get("location") ?? "";
+    expect(location.startsWith("openturnly://calendar?")).toBe(true);
+    const sent = new URL(location).searchParams;
+    expect([sent.get("code"), sent.get("state")]).toEqual(["code-owner", state]);
+    expect((await owner.get("/api/me/calendar")).body.connection).toBeNull();
+
+    const finished = await owner.post("/api/me/calendar/connect/finish", {
+      code: "code-owner",
+      state,
+    });
+    expect(finished.status).toBe(200);
+    expect(finished.body.connection).toMatchObject({
+      email: "owner@gmail.com",
+      status: "connected",
+    });
+  });
+
+  it("is finished only by whoever started it, there", async () => {
+    const { app, owner, google, base } = await shop();
+    const { state } = await begin(owner);
+    const finish = (client: typeof owner, value: string) =>
+      client.post("/api/me/calendar/connect/finish", { code: "code-owner", state: value });
+
+    expect((await finish(app.client(), state)).status).toBe(401);
+    await owner.post(`${base}/members`, {
+      name: "Ana",
+      email: "ana@example.com",
+      password: "ana-password-1",
+      role: "admin",
+    });
+    const ana = app.client();
+    await ana.post("/api/auth/sign-in/email", {
+      email: "ana@example.com",
+      password: "ana-password-1",
+    });
+    expect((await finish(ana, state)).body.error.code).toBe("calendar_connect_expired");
+    expect((await finish(owner, `${state}x`)).body.error.code).toBe("calendar_connect_expired");
+    // One started on the web ends on the web.
+    const web = await owner.raw("GET", "/api/integrations/google/start");
+    const webState = new URL(web.headers.get("location") ?? "").searchParams.get("state") ?? "";
+    expect((await finish(owner, webState)).body.error.code).toBe("calendar_connect_expired");
+
+    const denied = await owner.raw("GET", answer({ error: "access_denied", state }));
+    expect(new URL(denied.headers.get("location") ?? "").searchParams.get("error")).toBe("denied");
+
+    google.state.grantCalendar = false;
+    expect((await finish(owner, state)).body.error.code).toBe("calendar_not_allowed");
+    expect((await owner.get("/api/me/calendar")).body.connection).toBeNull();
+
+    for (const scheme of ["https", "javascript", "Open Turnly", ""]) {
+      expect((await owner.post("/api/me/calendar/connect", { scheme })).status).toBe(400);
+    }
   });
 });
 
@@ -874,6 +955,66 @@ describe("the main calendar", () => {
     expect(google.events.size).toBe(2);
     expect((await owner.delete("/api/me/calendar")).status).toBe(200);
     expect([...google.events.keys()]).toEqual(["dentist"]);
+  });
+
+  it("finds what it left when someone who kept it connects again", async () => {
+    const { owner, google, base, date, online, pablo, book, free } = await mainCalendarShop();
+    await connect(owner, "code-owner");
+    ownEvent(google, "dentist", date, ["12:00", "12:30"]);
+    const kept = (await book(online.id, "09:00", pablo.id)).body.appointment;
+    await owner.post(`${base}/time-blocks`, {
+      resourceId: pablo.id,
+      date,
+      start: "10:00",
+      end: "11:00",
+      reason: "Médico",
+    });
+    const before = [...google.events.keys()].sort();
+    expect(before).toHaveLength(3);
+
+    await owner.delete("/api/me/calendar?calendars=keep");
+    google.log.length = 0;
+    await connect(owner, "code-owner");
+    // The same events, with the same call, and the customer isn't written to again.
+    expect([...google.events.keys()].sort()).toEqual(before);
+    expect([...google.events.values()].filter((event) => event.hangoutLink)).toEqual([
+      expect.objectContaining({ hangoutLink: kept.meetingUrl }),
+    ]);
+    expect(google.log.filter((call) => call.sendUpdates === "all")).toEqual([]);
+
+    // They're followed as before: once cancelled, the event goes and the hour is free.
+    expect((await owner.post(`${base}/appointments/${kept.id}/cancel`)).status).toBe(200);
+    expect(google.events.size).toBe(2);
+    expect(await free(pablo.id)).toContain("09:00");
+  });
+
+  it("puts right what changed while it was disconnected, and nothing of anyone else's", async () => {
+    const { owner, juanClient, google, base, date, online, pablo, juan, book, free } =
+      await mainCalendarShop();
+    await connect(owner, "code-owner");
+    // Two people with the same Google account: each one's copies are their own.
+    await connect(juanClient, "code-owner");
+    await book(online.id, "12:00", juan.id);
+    const cancelled = (await book(online.id, "09:00", pablo.id)).body.appointment;
+    const moved = (await book(online.id, "10:00", pablo.id)).body.appointment;
+    ownEvent(google, "dentist", date, ["12:00", "12:30"]);
+    expect(google.events.size).toBe(4);
+
+    await owner.delete("/api/me/calendar?calendars=keep");
+    await owner.post(`${base}/appointments/${cancelled.id}/cancel`);
+    const move = await owner.patch(`${base}/appointments/${moved.id}`, {
+      serviceId: online.id,
+      resourceId: pablo.id,
+      date,
+      time: "11:00",
+    });
+    expect(move.status).toBe(200);
+    await connect(owner, "code-owner");
+
+    expect(google.events.size).toBe(3);
+    expect(google.events.has("dentist")).toBe(true);
+    expect(await free(pablo.id)).toContain("10:00");
+    expect(await free(pablo.id)).not.toContain("11:00");
   });
 
   it("copies blocked time to whoever's it is, and takes it out with the block", async () => {

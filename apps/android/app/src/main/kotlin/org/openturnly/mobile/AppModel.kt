@@ -30,6 +30,8 @@ import org.openturnly.mobile.api.User
 import org.openturnly.mobile.localization.AppLocale
 import org.openturnly.mobile.localization.Copy
 import org.openturnly.mobile.rules.BusinessTime
+import org.openturnly.mobile.rules.TakenTime
+import org.openturnly.mobile.rules.TakenTimes
 import org.openturnly.mobile.storage.LastServer
 import org.openturnly.mobile.storage.SessionStore
 import org.openturnly.mobile.storage.StoredSession
@@ -74,6 +76,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val agenda = AgendaState(this)
     val customers = CustomersState(this)
     val notifications = NotificationsState(this, application)
+    val calendar = CalendarState(this)
 
     private val context get() = getApplication<Application>()
     private var generation = 0
@@ -165,6 +168,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         refreshCatalog()
         agenda.loadCurrent()
         notifications.businessOpened(changed)
+        calendar.finish()
     }
 
     /** Re-reads the business (after editing it) and the list the switcher shows. */
@@ -237,6 +241,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         agenda.reset(LocalDate.now())
         customers.reset()
         notifications.signedOut()
+        calendar.reset()
         showBusinessPicker = false
         screen = Screen.SIGN_IN
     }
@@ -287,6 +292,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 class AgendaState(private val model: AppModel) {
     var date by mutableStateOf(LocalDate.now())
     val weeks = mutableStateMapOf<LocalDate, List<Appointment>>()
+    /** Busy hours from people's Google calendars and blocked time, by week. */
+    private val taken = mutableStateMapOf<LocalDate, List<TakenTime>>()
     var loading by mutableStateOf(false); private set
     var refreshing by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
@@ -301,6 +308,7 @@ class AgendaState(private val model: AppModel) {
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         weeks.clear()
+        taken.clear()
         date = today
         professionalId = null
         locationId = null
@@ -319,7 +327,7 @@ class AgendaState(private val model: AppModel) {
     fun select(day: LocalDate) {
         date = day
         val week = BusinessTime.weekStart(day)
-        if (!weeks.containsKey(week)) load(week)
+        if (!weeks.containsKey(week)) load(week) else if (!taken.containsKey(week)) loadTaken(week)
     }
 
     fun loadCurrent() = load(BusinessTime.weekStart(date))
@@ -331,6 +339,7 @@ class AgendaState(private val model: AppModel) {
         if (jobs[week]?.isActive == true && !refresh) return
         jobs[week]?.cancel()
         val zone = model.zone
+        loadTaken(week)
         if (refresh) refreshing = true else if (!weeks.containsKey(week)) loading = true
         jobs[week] = model.viewModelScope.launch {
             try {
@@ -350,6 +359,28 @@ class AgendaState(private val model: AppModel) {
                 else if (jobs.values.none { it.isActive }) { loading = false; refreshing = false }
             }
         }
+    }
+
+    /** Apart from the appointments, which don't wait for Google's answer. What can't be read (an older server) is left as it was. */
+    private fun loadTaken(week: LocalDate) {
+        val businessId = model.business?.id ?: return
+        val (from, to) = BusinessTime.range(week, week.plusDays(6), model.zone).let { BusinessTime.iso(it.first) to BusinessTime.iso(it.second) }
+        model.viewModelScope.launch {
+            val busy = async { quietly { model.call { outsideBusy(it, from, to) } } }
+            val blocks = async { quietly { model.call { timeBlocks(it, from, to) } } }
+            val outside = busy.await()
+            val blocked = blocks.await()
+            if (model.business?.id != businessId || (outside == null && blocked == null)) return@launch
+            taken[week] = TakenTimes.of(outside ?: emptyList(), blocked ?: emptyList())
+        }
+    }
+
+    private suspend fun <T> quietly(block: suspend () -> T): T? = try { block() } catch (failure: ApiException) { null }
+
+    /** The time taken on a day by something other than appointments, after the filters. */
+    fun takenOn(day: LocalDate): List<TakenTime> {
+        val list = TakenTimes.onDay(taken[BusinessTime.weekStart(day)] ?: return emptyList(), day, model.zone)
+        return TakenTimes.filter(list, professionalId, locationId?.let { model.catalog.location(it)?.resourceIds })
     }
 
     fun appointmentsOn(day: LocalDate): List<Appointment>? {
@@ -389,7 +420,7 @@ class AgendaState(private val model: AppModel) {
     /** Drops every loaded week but the shown one (after a booking moved things around). */
     fun invalidate() {
         val keep = BusinessTime.weekStart(date)
-        weeks.keys.filter { it != keep }.forEach { weeks.remove(it) }
+        weeks.keys.filter { it != keep }.forEach { weeks.remove(it); taken.remove(it) }
         load(keep, refresh = true)
     }
 }

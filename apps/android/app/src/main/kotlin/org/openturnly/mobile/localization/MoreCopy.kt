@@ -143,6 +143,38 @@ object AccountCopy {
     val theme get() = tr("The app follows your phone's light or dark mode.", "La app sigue el modo claro u oscuro de tu teléfono.")
 }
 
+object CalendarCopy {
+    val connected get() = tr("Connected", "Conectado")
+    val disconnected get() = tr("Disconnected", "Desconectado")
+    val connect get() = tr("Connect Google Calendar", "Conectar Google Calendar")
+    val reconnect get() = tr("Connect again", "Conectar otra vez")
+    val upgrade get() = tr("Use my main calendar", "Usar mi calendario principal")
+    val done get() = tr("Google Calendar connected", "Google Calendar conectado")
+    val denied get() = tr("You didn't give the permission in Google", "No diste el permiso en Google")
+    val failed get() = tr("We couldn't connect Google Calendar. Try again.", "No pudimos conectar Google Calendar. Inténtalo otra vez.")
+    val pitch get() = tr(
+        "Every appointment booked with you shows up in your Google Calendar, and online services get their Google Meet call.",
+        "Cada cita que agenden contigo queda en tu Google Calendar, y los servicios en línea crean su videollamada de Google Meet.",
+    )
+    val pitchPrimary get() = tr(
+        "Your appointments show up in your main Google calendar, and the hours you already have taken there aren't offered for booking.",
+        "Tus citas aparecen en tu calendario principal de Google, y las horas que ya tengas ocupadas ahí no se ofrecen para reservar.",
+    )
+    val reconnectHint get() = tr(
+        "Google stopped accepting the access. Connect it again to keep getting your appointments.",
+        "Google dejó de aceptar el acceso. Conéctalo otra vez para seguir recibiendo tus citas.",
+    )
+    val upgradeHint get() = tr(
+        "Your appointments can now go to your main calendar, and the hours you have taken there aren't offered. Connect it again to turn it on.",
+        "Ahora tus citas pueden ir a tu calendario principal, y las horas que tengas ocupadas ahí no se ofrecen. Conéctalo otra vez para activarlo.",
+    )
+    val manageHint get() = tr(
+        "Choose which appointments go there, or disconnect it, in My account on the web.",
+        "Elige qué citas van ahí, o desconéctalo, en Mi cuenta en la web.",
+    )
+    val onTheWeb get() = tr("Connect it in My account on the web.", "Conéctalo en Mi cuenta, en la web.")
+}
+
 object GiftCardsCopy {
     val title get() = tr("Gift cards", "Gift cards")
     val empty get() = tr("No codes or gift cards yet", "Todavía no hay códigos ni gift cards")

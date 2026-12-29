@@ -58,9 +58,10 @@ enum AppointmentRules {
         max(0, (appointment.priceAmount ?? 0) - appointment.discountAmount - appointment.depositAmount)
     }
 
-    /// The price after the booking discount, when there is a price.
+    /// The price after the booking discount, when there is a price. A free service has none to show.
     static func price(_ appointment: Appointment) -> Int? {
-        appointment.priceAmount.map { max(0, $0 - appointment.discountAmount) }
+        guard let price = appointment.priceAmount, price > 0 else { return nil }
+        return max(0, price - appointment.discountAmount)
     }
 
     /// Deposits that already cover the price.
@@ -74,15 +75,15 @@ enum AppointmentRules {
 
     /// The actions allowed, in a stable order.
     ///
-    /// - Professionals can only move their own confirmed appointments: the server
-    ///   refuses cancelling, no-shows and anything to do with money for them.
+    /// - Professionals move, cancel and mark no-shows on their own appointments; the server
+    ///   refuses them anything to do with money, and cancelling one that was charged.
     /// - Cancelled and pending-payment appointments can't change.
-    /// - A no-show can be undone by an admin ("Sí vino").
+    /// - A no-show can be undone ("Sí vino").
     static func actions(for appointment: Appointment, isAdmin: Bool, now: Date = Date()) -> [Action] {
         var result: [Action] = []
         switch appointment.status {
         case .noShow:
-            if isAdmin { result.append(.undoNoShow) }
+            result.append(.undoNoShow)
         case .cancelled, .pendingPayment, .unknown:
             break
         case .confirmed:
@@ -92,12 +93,12 @@ enum AppointmentRules {
                 } else {
                     result.append(covered(appointment) ? .closeSale : .charge)
                     if !covered(appointment) { result.append(.deposit) }
-                    if started(appointment, now: now) { result.append(.markNoShow) }
                 }
             }
+            if appointment.sale == nil && started(appointment, now: now) { result.append(.markNoShow) }
             result.append(.reschedule)
             // The web hides cancelling once a sale charged the appointment.
-            if isAdmin && appointment.sale == nil { result.append(.cancel) }
+            if appointment.sale == nil { result.append(.cancel) }
         }
         if isAdmin { result.append(.viewCustomer) }
         return result
@@ -254,9 +255,11 @@ enum AgendaRules {
         return !apply(Filter(showCancelled: filter.showCancelled), to: all).isEmpty
     }
 
-    /// One day's appointments, in time order, split into morning / afternoon / evening.
-    static func segments(_ appointments: [Appointment], clock: BusinessClock) -> [(segment: Segment, items: [Appointment])] {
-        let sorted = appointments.sorted { ($0.startsAt, $0.endsAt, $0.id) < ($1.startsAt, $1.endsAt, $1.id) }
+    /// One day's appointments and the time taken by other things, in time order, split into
+    /// morning / afternoon / evening.
+    static func segments(_ appointments: [Appointment], taken: [TakenTime] = [], clock: BusinessClock) -> [(segment: Segment, items: [AgendaRow])] {
+        let rows = appointments.map(AgendaRow.appointment) + taken.map(AgendaRow.taken)
+        let sorted = rows.sorted { ($0.startsAt, $0.endsAt, $0.id) < ($1.startsAt, $1.endsAt, $1.id) }
         let grouped = Dictionary(grouping: sorted) { Segment.of(minuteOfDay: clock.minuteOfDay($0.startsAt)) }
         return Segment.allCases.compactMap { segment in
             guard let items = grouped[segment], !items.isEmpty else { return nil }
@@ -303,13 +306,13 @@ enum AgendaRules {
     enum NowLine: Equatable {
         /// Above the first segment: nothing has started yet.
         case top
-        /// Right after this appointment, inside its segment. An appointment that
-        /// started is always above the line, so the line never lands under the
-        /// header of a later segment.
+        /// Right after this row, inside its segment. What already started is
+        /// always above the line, so the line never lands under the header of a
+        /// later segment.
         case after(String)
     }
 
-    static func nowLine(_ segments: [(segment: Segment, items: [Appointment])], now: Date) -> NowLine? {
+    static func nowLine(_ segments: [(segment: Segment, items: [AgendaRow])], now: Date) -> NowLine? {
         let items = segments.flatMap(\.items)
         guard !items.isEmpty else { return nil }
         guard let last = items.last(where: { $0.startsAt <= now }) else { return .top }

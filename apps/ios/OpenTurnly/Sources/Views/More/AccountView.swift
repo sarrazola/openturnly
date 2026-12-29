@@ -17,6 +17,7 @@ struct AccountView: View {
     @State private var detailsError: String?
     @State private var passwordError: String?
     @State private var prepared = false
+    @State private var calendar: CalendarOverview?
 
     private var user: User? { model.session?.user }
     private var emailChanged: Bool { email.trimmingCharacters(in: .whitespaces).lowercased() != (user?.email ?? "").lowercased() }
@@ -35,6 +36,11 @@ struct AccountView: View {
                     }
                 }
                 .padding(.vertical, 4)
+            }
+
+            // Hidden on servers without Google set up, and on older ones that don't have it.
+            if let calendar, calendar.available {
+                GoogleCalendarSection(overview: calendar) { self.calendar = $0 }
             }
 
             Section {
@@ -109,6 +115,9 @@ struct AccountView: View {
             prepared = true
             name = user.name
             email = user.email
+        }
+        .task {
+            if let fresh = try? await workspace.api.calendar() { calendar = fresh }
         }
         .task {
             await model.push.loadSettings()

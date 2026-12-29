@@ -22,6 +22,7 @@ object Copy {
     val business = BusinessCopy
     val reports = ReportsCopy
     val account = AccountCopy
+    val calendar = CalendarCopy
     val giftCards = GiftCardsCopy
     val notifications = NotificationsCopy
     val errors = ErrorsCopy
@@ -46,8 +47,8 @@ object CommonCopy {
     val active get() = tr("Active", "Activo")
     val inactive get() = tr("Inactive", "Inactivo")
     val name get() = tr("Name", "Nombre")
-    val firstName get() = tr("First name", "Nombre")
-    val lastName get() = tr("Last name", "Apellido")
+    val firstName get() = tr("First name", "Nombres")
+    val lastName get() = tr("Last name", "Apellidos")
     val phone get() = tr("Mobile", "Celular")
     val email get() = tr("Email", "Email")
     val address get() = tr("Address", "Dirección")

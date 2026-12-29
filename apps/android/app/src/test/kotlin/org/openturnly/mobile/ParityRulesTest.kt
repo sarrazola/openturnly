@@ -15,6 +15,7 @@ import org.openturnly.mobile.api.AppointmentCustomer
 import org.openturnly.mobile.api.Location
 import org.openturnly.mobile.api.SaleRef
 import org.openturnly.mobile.localization.Copy
+import org.openturnly.mobile.rules.AgendaRow
 import org.openturnly.mobile.rules.Appointments
 import org.openturnly.mobile.rules.Appointments.Badge
 import org.openturnly.mobile.rules.Appointments.Status
@@ -83,6 +84,7 @@ class ParityRulesTest {
         assertEquals(Badge.Price(17000), Appointments.badge(appointment(discount = 5000), false, after))
         assertEquals(Badge.Price(22000), Appointments.badge(appointment(sale = SaleRef("s", 1)), false, after))
         assertEquals(Badge.None, Appointments.badge(appointment(price = null), false, after))
+        assertEquals("a free service shows no zero", Badge.None, Appointments.badge(appointment(price = 0), false, after))
     }
 
     @Test fun chargeAmountIsWhatIsLeft() {
@@ -111,7 +113,7 @@ class ParityRulesTest {
     @Test fun nowLineStaysInTheSegmentOfWhatStarted() {
         val morning = appointment(start = "2026-11-10T11:00:00.000Z", id = "m")
         val afternoon = appointment(start = "2026-11-10T13:00:00.000Z", id = "a")
-        val list = listOf(morning, afternoon)
+        val list = listOf(morning, afternoon).map { AgendaRow.Booked(it) }
         assertEquals(0, Appointments.nowLineAfter(list, Instant.parse("2026-11-10T10:00:00Z")))
         // 11:22: after the morning card, so at the end of the morning, not under «Por la tarde».
         assertEquals(1, Appointments.nowLineAfter(list, Instant.parse("2026-11-10T11:22:00Z")))

@@ -192,9 +192,12 @@ class RulesTest {
         assertEquals(listOf(A.VIEW_CUSTOMER), Appointments.actions(appointment("pending_payment"), true, after))
     }
 
-    @Test fun professionalsOnlyMoveTheirOwnAppointments() {
-        assertEquals(listOf(A.RESCHEDULE), Appointments.actions(appointment(), false, after))
-        assertEquals(emptyList<Appointments.Action>(), Appointments.actions(appointment("no_show"), false, after))
+    @Test fun professionalsMoveAndCancelTheirOwnAppointments() {
+        assertEquals(listOf(A.RESCHEDULE, A.CANCEL), Appointments.actions(appointment(), false, before))
+        assertEquals(listOf(A.NO_SHOW, A.RESCHEDULE, A.CANCEL), Appointments.actions(appointment(), false, after))
+        // A charged one is undone by an admin.
+        assertEquals(listOf(A.RESCHEDULE), Appointments.actions(appointment(sale = SaleRef("s", 3)), false, after))
+        assertEquals(listOf(A.UNDO_NO_SHOW), Appointments.actions(appointment("no_show"), false, after))
         assertEquals(emptyList<Appointments.Action>(), Appointments.actions(appointment("cancelled"), false, after))
     }
 

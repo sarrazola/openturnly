@@ -31,6 +31,15 @@ class OpenTurnlyApi(val server: String, val token: String) {
     suspend fun changePassword(currentPassword: String, newPassword: String) =
         send("POST", "/me/password", obj("currentPassword" to currentPassword, "newPassword" to newPassword))
 
+    // Google Calendar
+
+    suspend fun calendar(): CalendarOverview = get("/me/calendar", CalendarOverview.serializer())
+    /** Google's consent screen, whose answer comes back to this app's URL scheme. */
+    suspend fun calendarConsent(scheme: String): String =
+        call("POST", "/me/calendar/connect", CalendarConsent.serializer(), obj("scheme" to scheme)).url
+    suspend fun finishCalendar(code: String, state: String): CalendarOverview =
+        call("POST", "/me/calendar/connect/finish", CalendarOverview.serializer(), obj("code" to code, "state" to state))
+
     // Notifications
 
     suspend fun mobileSettings(): MobileSettings = get("/mobile/settings", MobileSettings.serializer())
@@ -57,6 +66,11 @@ class OpenTurnlyApi(val server: String, val token: String) {
 
     suspend fun appointments(id: String, from: String, to: String, includeCancelled: Boolean = true): List<Appointment> =
         get("${b(id)}/appointments" + query("from" to from, "to" to to, "includeCancelled" to if (includeCancelled) "true" else null), AppointmentList.serializer()).appointments
+    /** Hours taken in people's own Google calendars. A professional gets their own. */
+    suspend fun outsideBusy(id: String, from: String, to: String): List<OutsideBusy> =
+        get("${b(id)}/time-blocks/outside" + query("from" to from, "to" to to), OutsideBusyList.serializer()).busy
+    suspend fun timeBlocks(id: String, from: String, to: String): List<TimeBlock> =
+        get("${b(id)}/time-blocks" + query("from" to from, "to" to to), TimeBlockList.serializer()).blocks
     suspend fun slots(id: String, serviceId: String, date: String, locationId: String?): List<Slot> =
         get("${b(id)}/appointments/slots" + query("serviceId" to serviceId, "date" to date, "locationId" to locationId), SlotList.serializer()).slots
     suspend fun rescheduleSlots(id: String, appointmentId: String, serviceId: String, date: String, locationId: String?): List<Slot> =

@@ -64,6 +64,8 @@ export type ConsentState = {
   origin: string;
   /** A path on that address to land on afterwards. */
   returnTo: string;
+  /** Started in the phone app: its URL scheme, where the answer goes for the app to finish. */
+  appScheme?: string;
   expiresAt: number;
 };
 
@@ -82,6 +84,7 @@ export function signState(
       u: state.userId,
       o: state.origin,
       r: state.returnTo,
+      ...(state.appScheme ? { a: state.appScheme } : {}),
       e: now + STATE_TTL_MS,
       n: randomBytes(8).toString("base64url"),
     }),
@@ -127,7 +130,13 @@ function parseClaims(payload: string): ConsentState | null {
     ) {
       return null;
     }
-    return { userId: raw.u, origin: raw.o, returnTo: raw.r, expiresAt: raw.e };
+    return {
+      userId: raw.u,
+      origin: raw.o,
+      returnTo: raw.r,
+      ...(typeof raw.a === "string" ? { appScheme: raw.a } : {}),
+      expiresAt: raw.e,
+    };
   } catch {
     return null;
   }
@@ -262,6 +271,18 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
 
 // --- Calendar API -----------------------------------------------------------------------
 
+/**
+ * Marks the events written here, out of sight in Google, so they're known again after someone
+ * disconnects without deleting them.
+ */
+const BUSINESS_MARK = "openturnlyBusiness";
+const COPY_MARK = "openturnlyCopy";
+
+/** The mark of a copy: its business, and the appointment or time block it's of. */
+export function copyMark(businessId: string, copyOf: string) {
+  return { private: { [BUSINESS_MARK]: businessId, [COPY_MARK]: copyOf } };
+}
+
 export type GoogleEventInput = {
   summary: string;
   description: string;
@@ -269,6 +290,7 @@ export type GoogleEventInput = {
   start: { dateTime: string; timeZone: string };
   end: { dateTime: string; timeZone: string };
   attendees?: { email: string; displayName?: string }[];
+  extendedProperties: ReturnType<typeof copyMark>;
 };
 
 export type SendUpdates = "all" | "none";
@@ -279,9 +301,22 @@ export type GoogleBusyEvent = {
   /** A moment, or for all-day events a date ("YYYY-MM-DD"; the end one isn't included). */
   start: { dateTime?: string; date?: string };
   end: { dateTime?: string; date?: string };
+  /** The business it was written for, when it's a copy made here. */
+  businessId?: string;
+};
+
+/** A copy made here that's still in someone's main calendar. */
+export type GoogleKeptCopy = {
+  id: string;
+  /** The appointment or time block it's of. */
+  copyOf: string;
+  start: Date;
+  end: Date;
+  withGuest: boolean;
 };
 
 type ListedEvent = Partial<GoogleBusyEvent> & {
+  extendedProperties?: { private?: Record<string, string> };
   status?: string;
   transparency?: string;
   eventType?: string;
@@ -426,20 +461,67 @@ export function createGoogleCalendarApi(config: Config) {
               // Each occurrence of what repeats, on its own.
               singleEvents: "true",
               maxResults: String(BUSY_PAGE_SIZE),
-              // Only what tells whether it takes time: no titles, descriptions or guests' names.
+              // Only what tells whether it takes time, and the mark of the copies made here: no
+              // titles, descriptions or guests' names.
               fields:
-                "nextPageToken,items(id,status,transparency,eventType,start,end,attendees(self,responseStatus))",
+                "nextPageToken,items(id,status,transparency,eventType,start,end,attendees(self,responseStatus),extendedProperties(private))",
               ...(pageToken ? { pageToken } : {}),
             },
           },
         );
         for (const event of result.items ?? []) {
-          if (takesTime(event)) busy.push({ id: event.id, start: event.start, end: event.end });
+          if (!takesTime(event)) continue;
+          const businessId = event.extendedProperties?.private?.[BUSINESS_MARK];
+          busy.push({
+            id: event.id,
+            start: event.start,
+            end: event.end,
+            ...(businessId ? { businessId } : {}),
+          });
         }
         pageToken = result.nextPageToken;
         if (!pageToken) break;
       }
       return busy;
+    },
+
+    /** The copies of a business made here that are in the person's main calendar. */
+    async listCopies(token: string, businessId: string, from: Date): Promise<GoogleKeptCopy[]> {
+      const copies: GoogleKeptCopy[] = [];
+      let pageToken: string | undefined;
+      for (let page = 0; page < BUSY_MAX_PAGES; page++) {
+        const result = await call<{ items?: ListedEvent[]; nextPageToken?: string }>(
+          token,
+          "GET",
+          `${calendarPath(PRIMARY_CALENDAR)}/events`,
+          {
+            query: {
+              privateExtendedProperty: `${BUSINESS_MARK}=${businessId}`,
+              timeMin: from.toISOString(),
+              singleEvents: "true",
+              maxResults: String(BUSY_PAGE_SIZE),
+              fields:
+                "nextPageToken,items(id,status,start,end,attendees(responseStatus),extendedProperties(private))",
+              ...(pageToken ? { pageToken } : {}),
+            },
+          },
+        );
+        for (const event of result.items ?? []) {
+          const copyOf = event.extendedProperties?.private?.[COPY_MARK];
+          if (!event.id || !copyOf || event.status === "cancelled") continue;
+          if (!event.start?.dateTime || !event.end?.dateTime) continue;
+          copies.push({
+            id: event.id,
+            copyOf,
+            start: new Date(event.start.dateTime),
+            end: new Date(event.end.dateTime),
+            withGuest: Boolean(event.attendees?.length),
+          });
+        }
+        pageToken = result.nextPageToken;
+        if (!pageToken) break;
+      }
+      return copies;
     },
   };
 }

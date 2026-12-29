@@ -69,6 +69,9 @@ enum ErrorText {
         case "member_not_found": return tr("That person no longer has access.", "Esa persona ya no tiene acceso.")
         case "location_required": return tr("Choose a location.", "Elige un local.")
         case "slot_taken": return L.Booking.slotTaken
+        case "calendar_connect_expired": return tr("Connecting took too long. Try again.", "La conexión tardó mucho. Inténtalo otra vez.")
+        case "calendar_connect_failed": return L.Calendar.failed
+        case "calendar_not_allowed": return tr("The calendar permission wasn't ticked in Google. Try again.", "Falta marcar el permiso del calendario en Google. Inténtalo otra vez.")
         case "appointment_cancelled": return tr("That appointment was already cancelled.", "Esa cita ya fue cancelada.")
         case "appointment_no_show": return tr("This appointment was marked as a no-show.", "Esta cita quedó como «No asistió».")
         case "appointment_unpaid": return tr("This appointment is waiting for the customer's payment.", "Esta cita está esperando el pago del cliente.")

@@ -11,7 +11,6 @@ import {
   instantToZoned,
   outlookCalendarUrl,
   paymentDueNow,
-  splitFullName,
   todayIn,
 } from "@openturnly/core";
 import type { TFunction } from "i18next";
@@ -216,8 +215,8 @@ function LinkIntro({ catalog }: { catalog: PublicCatalog }) {
 
 /** What the customer is typing; checked and cleaned with `bookingDetailsSchema`. */
 type DraftCustomer = {
-  /** In one field; split into given and family names when it's checked. */
-  name: string;
+  firstName: string;
+  lastName: string;
   phone: string;
   email: string;
   birthDate: string;
@@ -228,7 +227,8 @@ type DraftCustomer = {
 const EMPTY_CUSTOMER: DraftCustomer = {
   email: "",
   phone: "",
-  name: "",
+  firstName: "",
+  lastName: "",
   birthDate: "",
   document: "",
   gender: "",
@@ -259,7 +259,8 @@ function readSavedCustomer(slug: string): DraftCustomer | null {
     if (typeof saved?.firstName !== "string" || typeof saved?.lastName !== "string") return null;
     const text = (value: unknown) => (typeof value === "string" ? value : "");
     return {
-      name: `${saved.firstName} ${saved.lastName}`,
+      firstName: saved.firstName,
+      lastName: saved.lastName,
       phone: text(saved.phone),
       email: text(saved.email),
       birthDate: text(saved.birthDate),
@@ -513,11 +514,7 @@ function BookingWizard({
     const changed = (Object.keys(value) as (keyof DraftCustomer)[]).filter(
       (field) => value[field] !== customer[field],
     );
-    clearErrors(
-      changed.flatMap((field) =>
-        field === "name" ? ["customer.firstName", "customer.lastName"] : [`customer.${field}`],
-      ),
-    );
+    clearErrors(changed.map((field) => `customer.${field}`));
     setCustomer(value);
   };
   const editAnswers = (value: Record<string, string>) => {
@@ -530,7 +527,7 @@ function BookingWizard({
   const submitDetails = (event: FormEvent) => {
     event.preventDefault();
     const result = validate(bookingDetailsSchema(business.bookingForm, business.country), {
-      customer: { ...customer, ...splitFullName(customer.name) },
+      customer,
       answers,
     });
     setErrors(result.errors ?? {});
@@ -750,7 +747,7 @@ function BookingWizard({
 
         {step === "details" && remembered && (
           <p className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-50 px-3 py-2 text-[13px] text-zinc-600">
-            {t("booking.rememberedNote", { name: splitFullName(customer.name).firstName })}
+            {t("booking.rememberedNote", { name: customer.firstName })}
             <button
               type="button"
               onClick={() => {
@@ -964,20 +961,30 @@ function DetailsForm({
   return (
     <form id="details-form" onSubmit={onSubmit} noValidate className="grid gap-5 sm:grid-cols-2">
       <Field
-        label={t("booking.fullName")}
-        error={
-          fieldMessage(t, "name", errors["customer.firstName"]) ??
-          (errors["customer.lastName"] ? t("booking.lastNameMissing") : undefined)
-        }
-        className="sm:col-span-2"
+        label={t("booking.firstName")}
+        error={fieldMessage(t, "name", errors["customer.firstName"])}
       >
         {(props) => (
           <Input
             {...props}
-            autoComplete="name"
+            autoComplete="given-name"
             autoCapitalize="words"
-            value={customer.name}
-            onChange={(event) => set("name", event.target.value)}
+            value={customer.firstName}
+            onChange={(event) => set("firstName", event.target.value)}
+          />
+        )}
+      </Field>
+      <Field
+        label={t("booking.lastName")}
+        error={fieldMessage(t, "name", errors["customer.lastName"])}
+      >
+        {(props) => (
+          <Input
+            {...props}
+            autoComplete="family-name"
+            autoCapitalize="words"
+            value={customer.lastName}
+            onChange={(event) => set("lastName", event.target.value)}
           />
         )}
       </Field>

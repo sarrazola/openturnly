@@ -193,6 +193,51 @@ struct Appointment: Decodable, Identifiable, Hashable {
 
 struct AppointmentsEnvelope: Decodable { let appointments: [Appointment] }
 
+/// Hours someone has taken in their own Google Calendar: when and whose, never what.
+struct OutsideBusy: Decodable, Hashable {
+    let resourceId: String?
+    let resourceName: String?
+    let startsAt: Date
+    let endsAt: Date
+}
+
+struct OutsideBusyEnvelope: Decodable { let busy: [OutsideBusy] }
+
+/// Part of a day without bookings, a person's or (without one) the whole business's.
+struct TimeBlock: Decodable, Hashable {
+    let id: String
+    let resourceId: String?
+    let resourceName: String?
+    let startsAt: Date
+    let endsAt: Date
+    let reason: String?
+}
+
+struct TimeBlocksEnvelope: Decodable { let blocks: [TimeBlock] }
+
+/// The signed-in person's own Google Calendar.
+struct CalendarOverview: Decodable {
+    struct Connection: Decodable {
+        let email: String?
+        /// What they granted: `primary` (their main calendar) or `separate`.
+        let access: String?
+        /// `connected`, or `disconnected` once Google stopped accepting it.
+        let status: String
+        var isLive: Bool { status == "connected" }
+    }
+
+    /// Whether the server can connect calendars at all.
+    let available: Bool
+    /// What connecting gives now.
+    let access: String?
+    let connection: Connection?
+    /// Missing on servers where it can only be connected on the web.
+    let connectsFromApp: Bool?
+    var canConnect: Bool { connectsFromApp == true }
+}
+
+struct CalendarConsent: Decodable { let url: URL }
+
 /// A free time for a service on one date, with the professionals free then.
 struct Slot: Decodable, Hashable {
     let time: String
