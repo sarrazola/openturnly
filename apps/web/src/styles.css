@@ -264,9 +264,14 @@ html.embedded body {
   padding-right: 0.5rem;
 }
 
-/* Half-hour rows tall enough for a name and a service on two lines. */
+/* Half-hour rows tall enough for one line; three quarters of an hour take two. */
 .openturnly-calendar .fc .fc-timegrid-slot {
-  height: 2.75rem;
+  height: 1.75rem;
+}
+
+/* Back to back, one ends before the next begins. */
+.openturnly-calendar .fc .fc-timegrid-event {
+  margin-bottom: 2px;
 }
 
 .openturnly-calendar .fc .fc-timegrid-slot-minor {

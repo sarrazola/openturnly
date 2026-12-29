@@ -9,7 +9,8 @@ import { useBusinessContext } from "./business.tsx";
 export type Slot = { date: string; time: string | null };
 
 /** Tells one busy stretch from another; the calendar's events carry it in `data-busy`. */
-export const busyKey = (busy: OutsideBusy) => `busy-${busy.resourceId}-${busy.startsAt}`;
+export const busyKey = (busy: OutsideBusy) =>
+  `busy-${busy.resourceId}-${busy.startsAt}-${busy.endsAt}`;
 
 /** Where something floats, in viewport pixels. */
 type Anchor = { left: number; top: number; width: number; height: number };

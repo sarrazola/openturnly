@@ -655,17 +655,20 @@ describe("the main calendar", () => {
     await connect(owner, "code-owner");
     await book(online.id, "09:00", pablo.id);
     ownEvent(google, "dentist", date, ["11:00", "12:00"]);
-    ownEvent(google, "lunch", date, ["11:30", "12:30"]);
-    const hours = {
-      resourceId: pablo.id,
-      resourceName: "Pablo",
-      startsAt: at("11:00"),
-      endsAt: at("12:30"),
-    };
-    expect((await owner.get(path())).body).toEqual({ available: true, busy: [hours] });
+    // Right after it, and another at the very same time: two stretches, not one long one or three.
+    ownEvent(google, "lunch", date, ["12:00", "13:00"]);
+    ownEvent(google, "lunch with Ana", date, ["12:00", "13:00"]);
+    const whose = { resourceId: pablo.id, resourceName: "Pablo" };
+    expect((await owner.get(path())).body).toEqual({
+      available: true,
+      busy: [
+        { ...whose, startsAt: at("11:00"), endsAt: at("12:00") },
+        { ...whose, startsAt: at("12:00"), endsAt: at("13:00") },
+      ],
+    });
     // Cut to what was asked for.
-    expect((await owner.get(path("12:00:00"))).body.busy).toEqual([
-      { ...hours, startsAt: at("12:00") },
+    expect((await owner.get(path("12:30:00"))).body.busy).toEqual([
+      { ...whose, startsAt: at("12:30"), endsAt: at("13:00") },
     ]);
 
     // Professionals see their own only; without a calendar of theirs, nothing.

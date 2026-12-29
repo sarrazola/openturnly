@@ -14,7 +14,10 @@ All notable changes to OpenTurnly are documented here. The format follows
   **New appointment** and **Block time** with the day, the time and the professional filled in.
 - **Busy hours in the calendar**: the hours people have taken in their main Google calendar show
   greyed, with whose they are and never what they're for. Owners and admins see everyone's;
-  professionals, their own. A button hides them.
+  professionals, their own. They carry Google's logo, and appointments the business's. A button
+  hides them.
+- **Weekends**: a button hides Saturday and Sunday from the week and the month, remembered in
+  each browser.
 - **Example text for your questions**: each extra question on the booking form can carry a hint
   of what to answer. Customers see it greyed in the empty field, and AI agents get it with the
   question.
@@ -24,6 +27,7 @@ All notable changes to OpenTurnly are documented here. The format follows
 - **Booking page on phones**: it fills the screen, shows how far along the booking is, shrinks
   the header after the first step, and has taller fields and buttons. Choosing a day scrolls to
   its times.
+- The calendar's hours take less height, so more of the day fits on the screen.
 - The browser tab shows the business's logo on its booking page, its surveys, its
   sign-in page and its admin pages, all titled with its name. Without a logo it stays as it was.
 - Sharing a booking page, or a survey, previews the business's name, description and cover

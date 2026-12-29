@@ -13,15 +13,9 @@ const rangeQuery = z.object({
 /** What an agenda shows at once, a month with its edges, and some more. */
 const MAX_BUSY_RANGE_MS = 62 * 24 * 60 * 60_000;
 
-/** The same hours without overlaps, in order. */
-function merged(intervals: readonly { start: number; end: number }[]) {
-  const result: { start: number; end: number }[] = [];
-  for (const { start, end } of [...intervals].sort((a, b) => a.start - b.start)) {
-    const last = result.at(-1);
-    if (last && start <= last.end) last.end = Math.max(last.end, end);
-    else result.push({ start, end });
-  }
-  return result;
+/** Each stretch on its own, as in their calendar; two events at the very same time are one. */
+function distinct(intervals: readonly { start: number; end: number }[]) {
+  return [...new Map(intervals.map((item) => [`${item.start}-${item.end}`, item])).values()];
 }
 
 /**
@@ -91,7 +85,7 @@ export function timeBlockRoutes({ db, calendar }: Deps) {
         const people = [...byPerson].filter(([resourceId]) => names.has(resourceId));
         const busy = people
           .flatMap(([resourceId, intervals]) =>
-            merged(intervals)
+            distinct(intervals)
               .filter(({ start, end }) => start < to && end > from)
               .map(({ start, end }) => ({
                 resourceId,
@@ -100,7 +94,7 @@ export function timeBlockRoutes({ db, calendar }: Deps) {
                 endsAt: new Date(Math.min(end, to)).toISOString(),
               })),
           )
-          .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+          .sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.endsAt.localeCompare(b.endsAt));
         return c.json({ available: people.length > 0, busy });
       })
 

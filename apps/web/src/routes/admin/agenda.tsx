@@ -15,7 +15,6 @@ import {
   ArrowUpRight,
   Banknote,
   CalendarClock,
-  CalendarX2,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -42,6 +41,7 @@ import {
   type Period,
   periodPresets,
 } from "../../components/date-range-picker.tsx";
+import { GoogleLogo } from "../../components/google-logo.tsx";
 import { RangeCalendar } from "../../components/range-calendar.tsx";
 import { toast } from "../../components/toast.tsx";
 import {
@@ -85,6 +85,8 @@ const COLORS = ["#0f766e", "#0284c7", "#d97706", "#db2777", "#65a30d", "#7c3aed"
 
 /** Whether the agenda shows the hours taken in Google, remembered in this browser. */
 const SHOW_BUSY_KEY = "openturnly.agenda.outside-busy";
+/** Whether the week and the month include Saturday and Sunday, remembered too. */
+const WEEKENDS_KEY = "openturnly.agenda.weekends";
 
 type View = "timeGridDay" | "timeGridThreeDay" | "timeGridWeek" | "dayGridMonth" | "list";
 
@@ -115,6 +117,7 @@ export function AgendaPage() {
   const [blocking, setBlocking] = useState<Partial<Slot> | null>(null);
   const [openBlock, setOpenBlock] = useState<TimeBlock | null>(null);
   const [showBusy, setShowBusy] = useState(() => localStorage.getItem(SHOW_BUSY_KEY) !== "off");
+  const [weekends, setWeekends] = useState(() => localStorage.getItem(WEEKENDS_KEY) !== "off");
   // The professional an owner or admin is, when they take appointments too.
   const ownId = isProfessional ? null : business.access.resourceId;
 
@@ -406,6 +409,25 @@ export function AgendaPage() {
                 {t("agenda.busy.toggle")}
               </Button>
             )}
+            {(view === "timeGridWeek" || view === "dayGridMonth") && (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-pressed={weekends}
+                title={t("agenda.weekendsHint")}
+                onClick={() => {
+                  localStorage.setItem(WEEKENDS_KEY, weekends ? "off" : "on");
+                  setWeekends(!weekends);
+                }}
+              >
+                {weekends ? (
+                  <Eye className="size-4" aria-hidden />
+                ) : (
+                  <EyeOff className="size-4" aria-hidden />
+                )}
+                {t("agenda.weekends")}
+              </Button>
+            )}
             <div
               className="inline-flex rounded-md bg-zinc-100 p-0.5"
               role="tablist"
@@ -460,7 +482,8 @@ export function AgendaPage() {
                   views={{
                     timeGridThreeDay: { type: "timeGrid", duration: { days: 3 } },
                     // A month's columns are weekdays, not dates.
-                    dayGridMonth: { dayHeaderFormat: { weekday: "short" } },
+                    dayGridMonth: { dayHeaderFormat: { weekday: "short" }, weekends },
+                    timeGridWeek: { weekends },
                   }}
                   headerToolbar={false}
                   locales={[esLocale]}
@@ -487,7 +510,9 @@ export function AgendaPage() {
                   eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
                   slotLabelFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
                   events={[...events, ...blocked, ...taken]}
-                  eventContent={(info: EventContentArg) => <EventCard info={info} />}
+                  eventContent={(info: EventContentArg) => (
+                    <EventCard info={info} logoUrl={business.logoUrl} />
+                  )}
                   datesSet={onDatesSet}
                   eventClick={(info: EventClickArg) => {
                     const { appointment, block, busy } = info.event.extendedProps;
@@ -526,16 +551,25 @@ export function AgendaPage() {
   );
 }
 
-function EventCard({ info }: { info: EventContentArg }) {
+function EventCard({ info, logoUrl }: { info: EventContentArg; logoUrl: string | null }) {
+  // Booked here: the business's logo, as Google's marks what comes from there.
+  const logo = (className: string) =>
+    logoUrl && (
+      <img src={logoUrl} alt="" className={cn("shrink-0 rounded-sm object-cover", className)} />
+    );
   const block = info.event.extendedProps.block as TimeBlock | undefined;
   const busy = info.event.extendedProps.busy as OutsideBusy | undefined;
-  const start = info.timeText.split(/\s*[-–]\s*/)[0];
+  const [start, end] = info.timeText.split(/\s*[-–]\s*/);
+  const minutes = ((info.event.end?.getTime() ?? 0) - (info.event.start?.getTime() ?? 0)) / 60_000;
+  // Half an hour or less has room for one line.
+  const short = minutes <= 30;
   if (busy && info.view.type === "dayGridMonth") {
     return (
       <span
         data-busy={info.event.id}
         className="flex min-w-0 items-center gap-1.5 px-1 text-[11px] text-zinc-500"
       >
+        <GoogleLogo className="size-3 shrink-0" />
         <span className="tabular-nums">{start}</span>
         <span className="truncate">
           {[info.event.title, busy.resourceName].filter(Boolean).join(" · ")}
@@ -547,15 +581,27 @@ function EventCard({ info }: { info: EventContentArg }) {
     return (
       <div
         data-busy={info.event.id}
-        className="flex h-full min-w-0 items-start gap-1.5 overflow-hidden px-2 py-1 text-[11px] leading-snug text-zinc-600"
+        className={cn(
+          "flex h-full min-w-0 gap-1.5 overflow-hidden px-2 text-[11px] text-zinc-600",
+          short ? "items-center leading-none" : "items-start py-1 leading-snug",
+        )}
       >
-        <CalendarX2 className="mt-0.5 size-3 shrink-0" aria-hidden />
-        <span className="min-w-0">
-          <span className="block truncate font-medium text-zinc-700">{info.event.title}</span>
-          {busy.resourceName && (
-            <span className="block truncate text-zinc-500">{busy.resourceName}</span>
-          )}
-        </span>
+        <GoogleLogo className={cn("size-3.5 shrink-0", !short && "mt-px")} />
+        {short ? (
+          <span className="truncate">
+            <span className="font-medium text-zinc-700">{info.event.title}</span>{" "}
+            <span className="text-zinc-500 tabular-nums">{start}</span>
+          </span>
+        ) : (
+          <span className="min-w-0">
+            <span className="block truncate font-medium text-zinc-700">
+              {[info.event.title, busy.resourceName].filter(Boolean).join(" · ")}
+            </span>
+            <span className="block truncate text-zinc-500 tabular-nums">
+              {[start, end].filter(Boolean).join(" – ")}
+            </span>
+          </span>
+        )}
       </div>
     );
   }
@@ -578,16 +624,17 @@ function EventCard({ info }: { info: EventContentArg }) {
   if (info.view.type === "dayGridMonth") {
     return (
       <span className="flex min-w-0 items-center gap-1.5 px-1 text-[11px]">
+        {logo("size-3")}
         <span className="text-zinc-500 tabular-nums">{start}</span>
         <span className={cn("truncate font-medium text-zinc-900", noShow)}>{info.event.title}</span>
       </span>
     );
   }
   // Name first (who is coming), then when and what; longer slots also show who attends.
-  const minutes = ((info.event.end?.getTime() ?? 0) - (info.event.start?.getTime() ?? 0)) / 60_000;
-  if (minutes < 30) {
+  if (short) {
     return (
       <div className="flex h-full min-w-0 items-center gap-1.5 overflow-hidden px-2 text-[11px] leading-none">
+        {logo("size-4")}
         <span className="text-zinc-600 tabular-nums">{start}</span>
         <span className={cn("truncate font-semibold text-zinc-900", noShow)}>
           {info.event.title}
@@ -596,21 +643,24 @@ function EventCard({ info }: { info: EventContentArg }) {
     );
   }
   return (
-    <div className="flex h-full min-w-0 flex-col overflow-hidden px-2 py-1 leading-snug">
-      <span className={cn("truncate text-xs font-semibold text-zinc-900", noShow)}>
-        {info.event.title}
-      </span>
-      <span className="truncate text-[11px] text-zinc-600">
-        <span className="tabular-nums">{start}</span> · {appointment.serviceName}
-      </span>
-      {appointment.bookingLinkName && (
-        <span className="truncate text-[11px] font-medium text-brand-700">
-          {appointment.bookingLinkName}
+    <div className="flex h-full min-w-0 items-start gap-1.5 overflow-hidden px-1.5 py-1 leading-tight">
+      {logo("size-4")}
+      <span className="flex min-w-0 flex-col">
+        <span className={cn("truncate text-xs font-semibold text-zinc-900", noShow)}>
+          {info.event.title}
         </span>
-      )}
-      {minutes > 30 && appointment.resourceName && (
-        <span className="truncate text-[11px] text-zinc-500">{appointment.resourceName}</span>
-      )}
+        <span className="truncate text-[11px] text-zinc-600">
+          <span className="tabular-nums">{start}</span> · {appointment.serviceName}
+        </span>
+        {appointment.bookingLinkName && (
+          <span className="truncate text-[11px] font-medium text-brand-700">
+            {appointment.bookingLinkName}
+          </span>
+        )}
+        {appointment.resourceName && (
+          <span className="truncate text-[11px] text-zinc-500">{appointment.resourceName}</span>
+        )}
+      </span>
     </div>
   );
 }

@@ -1124,11 +1124,14 @@ export const es = {
     allProfessionals: "Todos los profesionales",
     mine: "Mi agenda",
     wantedTaken: "A las {{time}} no hay cupo con este servicio. Elige otra hora.",
+    weekends: "Fines de semana",
+    weekendsHint: "Muestra u oculta el sábado y el domingo",
     busy: {
       title: "Ocupado",
       allDay: "Todo el día",
-      toggle: "Ocupado en Google",
-      toggleHint: "Muestra u oculta las horas que tu equipo tiene ocupadas en Google Calendar",
+      toggle: "Google Calendar",
+      toggleHint:
+        "Muestra u oculta las horas ocupadas por los eventos de Google Calendar de tu equipo",
       note: "Tiene algo a esta hora en su Google Calendar. Se cambia allá.",
     },
     block: {

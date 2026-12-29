@@ -1125,11 +1125,13 @@ export const en: Messages<typeof es> = {
     allProfessionals: "All staff",
     mine: "My calendar",
     wantedTaken: "{{time}} isn't free for this service. Pick another time.",
+    weekends: "Weekends",
+    weekendsHint: "Shows or hides Saturday and Sunday",
     busy: {
       title: "Busy",
       allDay: "All day",
-      toggle: "Busy in Google",
-      toggleHint: "Shows or hides the hours your team has taken in Google Calendar",
+      toggle: "Google Calendar",
+      toggleHint: "Shows or hides the hours taken by your team's Google Calendar events",
       note: "They have something at this time in their Google Calendar. It's changed there.",
     },
     block: {
