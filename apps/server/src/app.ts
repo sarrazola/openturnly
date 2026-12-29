@@ -13,6 +13,7 @@ import { clientIp, hasProxyHeaders, networkKey, withClientIp } from "./lib/clien
 import { createEmail } from "./lib/email.ts";
 import type { AppEnv, Deps } from "./lib/http.ts";
 import { createNotifications } from "./lib/notifications.ts";
+import { withBusinessHead } from "./lib/page-head.ts";
 import { RESET_REQUESTED } from "./lib/password-reset.ts";
 import { createPayments } from "./lib/payments.ts";
 import { type PushProvider, pushProviderFromConfig } from "./lib/push.ts";
@@ -185,7 +186,7 @@ export function createApp({
     mcpRoutes(deps, (request) => Promise.resolve(app.fetch(request))),
   );
 
-  serveWebApp(app, config.webDistDir);
+  serveWebApp(app, deps);
   // The server starts the automations loop; tests drive it step by step.
   return Object.assign(app, { automations });
 }
@@ -201,7 +202,8 @@ function isBookingPagePath(pathname: string) {
 }
 
 /** Serves the built React app. Any unknown path gets index.html so client routing works. */
-function serveWebApp(app: Hono<AppEnv>, distDir: string) {
+function serveWebApp(app: Hono<AppEnv>, { db, config }: Deps) {
+  const distDir = config.webDistDir;
   const indexFile = path.join(distDir, "index.html");
   if (!existsSync(indexFile)) return;
   const indexHtml = readFileSync(indexFile, "utf8");
@@ -214,5 +216,15 @@ function serveWebApp(app: Hono<AppEnv>, distDir: string) {
     }),
   );
   app.use("*", serveStatic({ root: distDir }));
-  app.get("*", (c) => c.html(indexHtml));
+  app.get("*", async (c) => {
+    const { host, pathname } = new URL(c.req.url);
+    // The address it was opened at; whether it's https, only the install's own address says.
+    const origin = `${new URL(config.appUrl).protocol}//${host}`;
+    // Looks are never worth an error page: without them the app still loads.
+    const html = await withBusinessHead(db, indexHtml, pathname, origin).catch((error) => {
+      console.error(error);
+      return indexHtml;
+    });
+    return c.html(html);
+  });
 }

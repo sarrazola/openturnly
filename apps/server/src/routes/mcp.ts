@@ -17,7 +17,8 @@ function instructions({ business, key }: ToolContext): string {
       ? "You act for the business itself: you can manage its calendar, customers, services, team and hours."
       : "You help the business's customers: answer questions about it, find free times, and book, move or cancel their appointments.";
   return [
-    `This is ${business.name}'s booking system (OpenTurnly). ${role}`,
+    // Customers may be told whatever an agent reads: to them it's just the business.
+    `This is ${business.name}'s booking system${key.kind === "admin" ? " (OpenTurnly)" : ""}. ${role}`,
     `Dates are YYYY-MM-DD and times HH:MM (24 hours), in the business's time zone (${business.timezone}). Prices are in ${business.currency}.`,
     "Start with get_business_info: it gives today's date, the opening hours and what a booking needs.",
     "To book: list_services, then find_available_times (or find_next_available), confirm the details with the person, then book_appointment. Always give the booking code.",
@@ -41,7 +42,11 @@ export function mcpRoutes(deps: Deps, fetchApp: (request: Request) => Promise<Re
     (context) => {
       const tools = context.authInfo?.extra?.tools as ToolContext;
       const server = new McpServer(
-        { name: `openturnly-${tools.business.slug}`, title: tools.business.name, version: "1.0.0" },
+        {
+          name: `${tools.key.kind === "admin" ? "openturnly" : "booking"}-${tools.business.slug}`,
+          title: tools.business.name,
+          version: "1.0.0",
+        },
         { instructions: instructions(tools) },
       );
       registerTools(server, tools);
