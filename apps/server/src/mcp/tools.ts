@@ -1,5 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import { addDays, slotsBetween, todayIn, visibleSlots } from "@openturnly/core";
+import { addDays, slotsBetween, splitFullName, todayIn, visibleSlots } from "@openturnly/core";
 import { and, asc, eq, gte, isNull, lte } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -319,7 +319,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
               : `Yes, up to ${business.customerChangeNoticeMin} minutes before the appointment, with the booking code and their phone or email.`,
         },
         booking_needs: {
-          name: "first and last name",
+          name: "full name: given and family names",
           phone: form.phone,
           email: form.email,
           questions: form.questions,
@@ -460,14 +460,12 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
   // --- Appointments ------------------------------------------------------------------
 
   const customerInput = z.object({
-    first_name: z
+    name: z
       .string()
-      .min(1)
-      .describe("Given names. Split the full name if it comes in one piece"),
-    last_name: z
-      .string()
-      .min(1)
-      .describe("Family names; ask for them if you only have a first name"),
+      .optional()
+      .describe("Full name, given and family names: ask for the family name if it's missing"),
+    first_name: z.string().optional().describe("Instead of name, when you have them apart"),
+    last_name: z.string().optional().describe("Goes with first_name"),
     phone: z
       .string()
       .optional()
@@ -476,6 +474,14 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       ),
     email: z.string().optional(),
   });
+  /** The two parts customers are kept with, from either way of sending the name. */
+  const nameOf = (customer: z.infer<typeof customerInput>) => {
+    const parts = customer.name ? splitFullName(customer.name) : null;
+    return {
+      firstName: customer.first_name || (parts?.firstName ?? ""),
+      lastName: customer.last_name || (parts?.lastName ?? ""),
+    };
+  };
 
   if (admin) {
     tool(
@@ -483,7 +489,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       {
         title: "Book an appointment",
         description:
-          "Books an appointment for a customer: an existing one (customer_id) or new details, matched to existing customers by phone or email. The business's own rules apply (opening hours, other bookings), not the customers' minimum notice. Returns the booking code.",
+          "Books an appointment for a customer: an existing one (customer_id) or new details, matched to existing customers by phone or email. The business's own rules apply (opening hours, other bookings), not the customers' minimum notice. Returns the booking code and, for an online service, the video call's meeting_link.",
         input: z.object({
           location_id: locationId,
           service_id: id,
@@ -508,8 +514,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
               ? { customerId: args.customer_id }
               : {
                   customer: args.customer && {
-                    firstName: args.customer.first_name,
-                    lastName: args.customer.last_name,
+                    ...nameOf(args.customer),
                     phone: fullPhone(business, args.customer.phone) ?? null,
                     email: args.customer.email ?? null,
                   },
@@ -525,7 +530,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       {
         title: "Book an appointment",
         description:
-          "Books an appointment for the customer at a free time (see find_available_times), with the same rules as the booking page. Confirm the service, date, time and their details with the customer first. Returns the booking code: give it to the customer.",
+          "Books an appointment for the customer at a free time (see find_available_times), with the same rules as the booking page. Confirm the service, date, time and their details with the customer first. Returns the booking code and, for an online service, the video call's meeting_link: give the customer both.",
         input: z.object({
           location_id: locationId,
           service_id: id,
@@ -551,8 +556,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
           date: args.date,
           time: args.time,
           customer: {
-            firstName: args.customer.first_name,
-            lastName: args.customer.last_name,
+            ...nameOf(args.customer),
             phone: args.customer.phone ?? null,
             email: args.customer.email ?? null,
           },

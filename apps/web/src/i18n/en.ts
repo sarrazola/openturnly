@@ -2261,6 +2261,8 @@ export const en: Messages<typeof es> = {
     revoked: "Invitation cancelled",
   },
   booking: {
+    fullName: "Full name",
+    lastNameMissing: "Add your last name too.",
     online: "Online",
     place: "Place",
     onlinePlace: "Online, on Google Meet",

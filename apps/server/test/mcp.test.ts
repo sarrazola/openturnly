@@ -228,13 +228,23 @@ describe("MCP server", () => {
         service_id: haircut.id,
         date: saturday,
         time,
-        customer: { first_name: "Ana", last_name: "Pérez", phone: "+57 300 123 4567" },
+        customer: { name: "ana maría pérez gómez", phone: "+57 300 123 4567" },
         answers,
       });
     // By id or by its text; the same customer can say something else next time.
     expect(await book("09:00", { "q-goal": "Quiere un cambio" })).toMatchObject({ booked: true });
     expect(await book("11:00", { observaciones: "Solo la barba" })).toMatchObject({ booked: true });
     expect((await book("12:00", { notas: "Se perdería" })).error).toMatch(/^question_not_found/);
+
+    const [customer] = (await owner.get(`${base}/customers`)).body.customers;
+    expect(customer).toMatchObject({ firstName: "Ana María", lastName: "Pérez Gómez" });
+    const oneName = await run(agent, "book_appointment", {
+      service_id: haircut.id,
+      date: saturday,
+      time: "12:00",
+      customer: { name: "Leo", phone: "+57 300 765 4321" },
+    });
+    expect(oneName.error).toContain("customer.lastName");
 
     const from = new Date().toISOString();
     const to = new Date(Date.now() + 20 * 86_400_000).toISOString();

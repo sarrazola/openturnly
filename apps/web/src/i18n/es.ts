@@ -2279,6 +2279,8 @@ export const es = {
     revoked: "Invitación cancelada",
   },
   booking: {
+    fullName: "Nombre y apellido",
+    lastNameMissing: "Escribe también tu apellido.",
     online: "En línea",
     place: "Lugar",
     onlinePlace: "En línea, por Google Meet",
