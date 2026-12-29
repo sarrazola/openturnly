@@ -14,6 +14,18 @@ export function normalizePhone(raw: string, defaultCountry?: string): string | n
     raw.trim(),
     isPhoneCountry(defaultCountry) ? defaultCountry : undefined,
   );
+  if (parsed?.isValid()) return parsed.number;
+  return withoutMexicanOne(parsed?.number) ?? withoutMexicanOne(raw);
+}
+
+/**
+ * Mexico dropped the 1 its mobile numbers carried after the country code in 2019, but WhatsApp
+ * still shows it ("+52 1 55 1234 5678"), so people and AI agents keep sending it. The number
+ * is stored without it, the same as when it's typed the current way.
+ */
+function withoutMexicanOne(phone: string | undefined): string | null {
+  const national = /^521(\d{10})$/.exec(phone?.replace(/\D/g, "") ?? "")?.[1];
+  const parsed = national ? parsePhoneNumberFromString(`+52${national}`) : undefined;
   return parsed?.isValid() ? parsed.number : null;
 }
 

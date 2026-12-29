@@ -206,6 +206,33 @@ describe("MCP server", () => {
     expect(cancelled).toMatchObject({ cancelled: true, status: "cancelled" });
   });
 
+  it("knows a Mexican customer with or without the old 1 WhatsApp still shows", async () => {
+    const { app, owner, base, haircut, agentKey, saturday } = await shop();
+    const agent = await connect(app, agentKey.token);
+    const book = (time: string, phone: string) =>
+      run(agent, "book_appointment", {
+        service_id: haircut.id,
+        date: saturday,
+        time,
+        customer: { first_name: "Ana", last_name: "Pérez", phone },
+      });
+    const first = await book("09:00", "5215534561258");
+    expect(first).toMatchObject({ booked: true });
+    expect(await book("11:00", "+52 55 3456 1258")).toMatchObject({ booked: true });
+
+    // One customer, found however the number is written.
+    for (const typed of ["+52 1 55 3456 1258", "+525534561258", "5534561258"]) {
+      const list = await owner.get(`${base}/customers?q=${encodeURIComponent(typed)}`);
+      expect(list.body.customers).toHaveLength(1);
+      expect(list.body.customers[0].phone).toBe("+525534561258");
+    }
+    const found = await run(agent, "find_appointment", {
+      code: first.code,
+      phone_or_email: "+52 1 55 3456 1258",
+    });
+    expect(found).toMatchObject({ code: first.code });
+  });
+
   it("passes on the business's questions and keeps the answers with the appointment", async () => {
     const { app, owner, business, base, haircut, agentKey, saturday } = await shop();
     const question = {

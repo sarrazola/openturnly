@@ -1,4 +1,4 @@
-import { dialCodeOf, phoneCountries, splitPhone } from "@openturnly/core";
+import { dialCodeOf, normalizePhone, phoneCountries, splitPhone } from "@openturnly/core";
 import { ChevronDown, Search } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { cn } from "../lib/cn.ts";
@@ -89,6 +89,17 @@ export function PhoneInput({
           value={national}
           aria-invalid={invalid || undefined}
           onChange={(event) => {
+            // A whole number, pasted with its country code, picks the country too.
+            const whole = event.target.value.trim().startsWith("+")
+              ? normalizePhone(event.target.value)
+              : null;
+            const parts = whole ? splitPhone(whole) : null;
+            if (whole && parts) {
+              setCountry(parts.country);
+              setNational(parts.national);
+              onChange(whole);
+              return;
+            }
             const next = event.target.value.replace(/[^\d\s()-]/g, "");
             setNational(next);
             emit(country, next);

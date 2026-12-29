@@ -89,9 +89,14 @@ enum Phone {
 
     /// The value the server expects: "+57 3001234567", or nil without digits.
     static func compose(iso: String, national: String) -> String? {
-        let digits = national.filter(\.isNumber)
+        var digits = national.filter(\.isNumber)
         guard !digits.isEmpty else { return nil }
-        return "+\(dialCode(iso)) \(digits)"
+        // Someone pasted the full number with its code.
+        let code = dialCode(iso)
+        if national.trimmingCharacters(in: .whitespaces).hasPrefix("+"), digits.hasPrefix(code) {
+            digits = String(digits.dropFirst(code.count))
+        }
+        return "+\(code) \(digits)"
     }
 
     private static func group(_ digits: String) -> String {

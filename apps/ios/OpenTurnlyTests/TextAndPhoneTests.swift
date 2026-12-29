@@ -35,6 +35,8 @@ final class TextAndPhoneTests: XCTestCase {
         XCTAssertEqual(Phone.split("+573001234567")?.national, "3001234567")
         XCTAssertEqual(Phone.split("+12025550123")?.iso, "US", "shared code 1 prefers the US")
         XCTAssertEqual(Phone.compose(iso: "CO", national: "300 123 4567"), "+57 3001234567")
+        XCTAssertEqual(Phone.compose(iso: "CO", national: "+57 300 123 4567"), "+57 3001234567")
+        XCTAssertEqual(Phone.compose(iso: "MX", national: "+52 1 55 3456 1258"), "+52 15534561258", "the server drops the old 1")
         XCTAssertNil(Phone.compose(iso: "CO", national: ""))
         XCTAssertEqual(Phone.format("+573001234567"), "+57 300 123 4567")
         XCTAssertEqual(Phone.format(nil), "")

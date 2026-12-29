@@ -15,6 +15,16 @@ describe("phone numbers", () => {
     expect(normalizePhone("12345", "CO")).toBeNull();
   });
 
+  it("from Mexico are the same with or without the old 1", () => {
+    for (const typed of ["+52 1 55 3456 1258", "5215534561258", "+52 55 3456 1258"]) {
+      expect(normalizePhone(typed, "CO")).toBe("+525534561258");
+    }
+    expect(normalizePhone("1 55 3456 1258", "MX")).toBe("+525534561258");
+    expect(normalizePhone("55 3456 1258", "MX")).toBe("+525534561258");
+    // One digit short is still a wrong number.
+    expect(normalizePhone("+52 1 55 3456 125")).toBeNull();
+  });
+
   it("can be split back for editing", () => {
     expect(splitPhone("+573001234567")).toEqual({ country: "CO", national: "3001234567" });
   });

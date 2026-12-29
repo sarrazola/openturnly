@@ -259,6 +259,8 @@ class RulesTest {
         val colombia = Phones.country("CO")!!
         assertEquals("+57 3001234567", Phones.compose(colombia, "300 123 4567"))
         assertEquals("+57 3001234567", Phones.compose(colombia, "+57 300 123 4567"))
+        // The server drops the old 1.
+        assertEquals("+52 15534561258", Phones.compose(Phones.country("MX")!!, "+52 1 55 3456 1258"))
         assertNull(Phones.compose(colombia, "  "))
         assertEquals("CO", Phones.split("+573001234567")?.first?.iso)
         assertEquals("3001234567", Phones.split("+573001234567")?.second)

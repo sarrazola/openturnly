@@ -1,10 +1,16 @@
-import { customerAdminSchema, customerImportSchema, customerPatchSchema } from "@openturnly/core";
+import {
+  customerAdminSchema,
+  customerImportSchema,
+  customerPatchSchema,
+  normalizePhone,
+} from "@openturnly/core";
 import { and, asc, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { appointments, customers, deposits, sales } from "../db/schema.ts";
 import { newCustomerShortId } from "../lib/codes.ts";
 import { importCustomers } from "../lib/customer-import.ts";
+import { businessCountry } from "../lib/holidays.ts";
 import { apiError, type BusinessEnv, type Deps, parseBody } from "../lib/http.ts";
 
 /**
@@ -61,12 +67,15 @@ export function customerRoutes({ db }: Deps) {
         }
         const pattern = `%${q.replace(/[%_\\]/g, (char) => `\\${char}`)}%`;
         const digits = q.replace(/\D/g, "");
+        // A whole number is looked for the way it's stored, however it was written.
+        const phone = normalizePhone(q, businessCountry(c.get("business")) ?? undefined);
         const search = q
           ? or(
               sql`(${customers.firstName} || ' ' || ${customers.lastName}) ilike ${pattern}`,
               ilike(customers.email, pattern),
               ilike(customers.document, pattern),
               digits.length >= 3 ? ilike(customers.phone, `%${digits}%`) : undefined,
+              phone ? eq(customers.phone, phone) : undefined,
             )
           : undefined;
         const rows = await db

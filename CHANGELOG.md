@@ -55,6 +55,11 @@ All notable changes to OpenTurnly are documented here. The format follows
   there, wrote them twice, and the old copies kept their hours taken. Now they're found and
   followed again, and those cancelled in between are taken out. Copies left before this version
   can't be recognised: delete them in Google.
+- Mexican numbers written with the 1 WhatsApp still shows (+52 1 55 …) were refused, on the
+  booking page and from AI agents. They're read as the same number without it, in the customers'
+  search too.
+- Pasting a whole number, with its country code, into a phone field picks its country instead of
+  repeating the code.
 - Turning a business on in **My account → Google Calendar** highlighted "Whole team" for someone
   who gets only their own appointments.
 - The month view's columns say the weekday, without a date that wasn't theirs.
