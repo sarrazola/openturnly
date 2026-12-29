@@ -44,6 +44,11 @@ locations don't count, and an all-day event marked busy takes the day. What's re
 memory for up to a minute, never stored, and read again when an appointment is booked. If Google
 doesn't answer, booking goes on with OpenTurnly's own agenda.
 
+Those hours also show greyed in the calendar, as **Busy** with the professional's name: owners
+and admins see everyone's, professionals only their own. Titles, descriptions and guests aren't
+asked for, so nobody sees what they are. They're changed in Google, and **Busy in Google** hides
+them.
+
 Each person can turn it off per business in **My account**: **Don't offer my busy hours**.
 
 ## Blocked hours

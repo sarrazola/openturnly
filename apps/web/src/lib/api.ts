@@ -214,6 +214,15 @@ export type TimeBlock = {
   reason: string | null;
 };
 
+/** Hours someone has taken in their own Google calendar: when, never what. */
+export type OutsideBusy = {
+  /** `null` in a business without professionals. */
+  resourceId: string | null;
+  resourceName: string | null;
+  startsAt: string;
+  endsAt: string;
+};
+
 /** Booking page, the business's own people, or an AI agent through MCP. */
 export type AppointmentSource = "online" | "admin" | "agent";
 

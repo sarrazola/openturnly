@@ -1135,13 +1135,14 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
      * When the people who take appointments are busy in their own main calendars, from the
      * first date to the last one, for `loadSchedules`. Read it before a transaction, and with
      * `fresh` right before booking; otherwise it can be a minute old. In a business without
-     * professionals it's the calendar of whoever hosts its calls.
+     * professionals it's the calendar of whoever hosts its calls. `onlyResource` reads one
+     * professional's. Everyone whose calendar counts is in the result, with or without events.
      */
     async busyTimes(
       business: Pick<Business, "id" | "timezone">,
       fromDate: string,
       toDate: string,
-      { fresh = false }: { fresh?: boolean } = {},
+      { fresh = false, onlyResource }: { fresh?: boolean; onlyResource?: string } = {},
     ): Promise<OutsideBusy> {
       const busy = new Map<string | null, Interval[]>();
       if (!google) return busy;
@@ -1152,9 +1153,10 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
         watcher?.connection.access === "primary" && watcher.target.blocksTimes;
       const people = able
         .filter((watcher) => watcher.resourceId && readable(watcher))
+        .filter((watcher) => !onlyResource || watcher.resourceId === onlyResource)
         .map((watcher) => ({ watcher, resourceId: watcher.resourceId }));
       const host = able.find((watcher) => watcher.role !== "professional");
-      if (readable(host) && !(await hasTeam(business.id))) {
+      if (!onlyResource && readable(host) && !(await hasTeam(business.id))) {
         people.push({ watcher: host, resourceId: null });
       }
       if (people.length === 0) return busy;

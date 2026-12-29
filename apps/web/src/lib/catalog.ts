@@ -16,6 +16,7 @@ import {
   type CustomerSummary,
   type HolidaySettings,
   type Location,
+  type OutsideBusy,
   type Professional,
   type Service,
   type TeamAccount,
@@ -267,6 +268,23 @@ export function useTimeBlocks(businessId: string, range: { from: string; to: str
           `${base}/time-blocks?${new URLSearchParams({ from: range?.from ?? "", to: range?.to ?? "" })}`,
         )
       ).blocks,
+  });
+}
+
+/**
+ * The hours people have taken in their own Google calendars between two instants, and whether
+ * anyone's count. The server reads them again every minute at most.
+ */
+export function useOutsideBusy(businessId: string, range: { from: string; to: string } | null) {
+  const { base, keys } = businessKeys(businessId);
+  return useQuery({
+    queryKey: [...keys.timeBlocks, "outside", range],
+    enabled: range !== null,
+    refetchInterval: 60_000,
+    queryFn: () =>
+      api<{ available: boolean; busy: OutsideBusy[] }>(
+        `${base}/time-blocks/outside?${new URLSearchParams({ from: range?.from ?? "", to: range?.to ?? "" })}`,
+      ),
   });
 }
 

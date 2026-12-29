@@ -8,6 +8,7 @@ import { toast } from "../../components/toast.tsx";
 import { Alert, Badge, Button, Select } from "../../components/ui.tsx";
 import type { CalendarOverview } from "../../lib/api.ts";
 import { connectGoogleCalendar, useCalendar, useCalendarMutations } from "../../lib/calendar.ts";
+import { cn } from "../../lib/cn.ts";
 import { errorMessage } from "../../lib/forms.ts";
 
 type Place = CalendarOverview["businesses"][number];
@@ -207,14 +208,17 @@ function BusinessRow({
   const { t } = useTranslation();
   const chooses = place.role !== "professional" && place.professionals.length > 0;
   const profileId = useId();
-  // What's saved decides which option shows; opening the list to choose saves nothing yet.
-  const [opened, setOpened] = useState(false);
-  const picking = place.resourceIds !== null || opened;
   const everyone = place.professionals.map((member) => member.id);
   // Their own always go, so only the others can be ticked.
   const own = place.ownResourceId;
   const others = place.professionals.filter((member) => member.id !== own);
   const picked = (place.resourceIds ?? everyone).filter((id) => id !== own);
+  // What's saved decides which option shows; opening the list to choose saves nothing yet.
+  const [opened, setOpened] = useState(false);
+  const saved = place.resourceIds === null ? "everyone" : own && !picked.length ? "mine" : "some";
+  const option = opened ? "some" : saved;
+  const save = (resourceIds: string[] | null) =>
+    onChange({ businessId: place.id, enabled: true, resourceIds });
   // An inactive professional of theirs isn't listed: that link is changed in Professionals.
   const asksProfile = chooses && (own === null || everyone.includes(own));
   // Whose busy hours count: who takes appointments, or hosts a business without a team.
@@ -280,42 +284,50 @@ function BusinessRow({
       )}
 
       {place.enabled && chooses && (
-        <div className="space-y-2">
-          <div className="flex flex-wrap gap-2 text-[13px]">
-            <Button
-              size="sm"
-              variant={picking ? "ghost" : "secondary"}
-              onClick={() => {
-                setOpened(false);
-                if (place.resourceIds !== null) {
-                  onChange({ businessId: place.id, enabled: true, resourceIds: null });
-                }
-              }}
-            >
-              {t("calendarSync.everyoneOption")}
-            </Button>
-            <Button
-              size="sm"
-              variant={picking ? "secondary" : "ghost"}
-              onClick={() => {
-                // With a profile of their own, that's just theirs until they tick someone.
-                if (own && place.resourceIds === null) {
-                  onChange({ businessId: place.id, enabled: true, resourceIds: [] });
-                } else setOpened(true);
-              }}
-            >
-              {own ? t("calendarSync.mineOption") : t("calendarSync.someOption")}
-            </Button>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <p className="text-[13px] text-zinc-700">{t("calendarSync.whose")}</p>
+            <div className="inline-flex rounded-md bg-zinc-100 p-0.5">
+              {(["mine", "everyone", "some"] as const)
+                // Without a profile there's no "mine", and without colleagues no one to choose.
+                .filter((value) => (value === "mine" ? own : value === "some" ? others.length : 1))
+                .map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={option === value}
+                    disabled={busy}
+                    onClick={() => {
+                      setOpened(value === "some");
+                      if (value === "mine" && saved !== "mine") save([]);
+                      if (value === "everyone" && saved !== "everyone") save(null);
+                    }}
+                    className={cn(
+                      "h-7 rounded px-2.5 text-[13px] font-medium transition-colors",
+                      option === value
+                        ? "bg-white text-zinc-900 shadow-xs"
+                        : "text-zinc-500 hover:text-zinc-900",
+                    )}
+                  >
+                    {t(`calendarSync.options.${value}`)}
+                  </button>
+                ))}
+            </div>
           </div>
-          {picking && others.length > 0 && (
-            <Checklist
-              label={t("calendarSync.professionals")}
-              items={others.map((member) => ({ id: member.id, label: member.name }))}
-              value={picked}
-              onChange={(resourceIds) =>
-                onChange({ businessId: place.id, enabled: true, resourceIds })
-              }
-            />
+          {option === "some" && others.length > 0 && (
+            <div className="space-y-2">
+              {own && <p className="text-[13px] text-zinc-500">{t("calendarSync.mineToo")}</p>}
+              <Checklist
+                label={t("calendarSync.professionals")}
+                items={others.map((member) => ({ id: member.id, label: member.name }))}
+                value={picked}
+                onChange={(resourceIds) => {
+                  // Unticking the last one keeps the list open.
+                  setOpened(true);
+                  save(resourceIds);
+                }}
+              />
+            </div>
           )}
         </div>
       )}

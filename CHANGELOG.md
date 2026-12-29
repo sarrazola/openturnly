@@ -10,11 +10,22 @@ All notable changes to OpenTurnly are documented here. The format follows
 
 - **Do you take appointments here?**: owners and admins say which professional they are in each
   business from **My account → Google Calendar**, without going through **Professionals**.
+- **Click the calendar to book**: clicking a free half hour, or a day of the month, offers
+  **New appointment** and **Block time** with the day, the time and the professional filled in.
+- **Busy hours in the calendar**: the hours people have taken in their main Google calendar show
+  greyed, with whose they are and never what they're for. Owners and admins see everyone's;
+  professionals, their own. A button hides them.
+
+### Changed
+
+- **My account → Google Calendar** asks whose appointments to send with three plain options:
+  **Only mine**, **Whole team** and **Choose**.
 
 ### Fixed
 
 - Turning a business on in **My account → Google Calendar** highlighted "Whole team" for someone
   who gets only their own appointments.
+- The month view's columns say the weekday, without a date that wasn't theirs.
 - An owner or admin who stops being a professional no longer keeps a business turned on that
   sends them nothing.
 

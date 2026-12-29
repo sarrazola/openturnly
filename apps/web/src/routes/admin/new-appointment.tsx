@@ -31,10 +31,18 @@ const EMPTY_CUSTOMER = { firstName: "", lastName: "", phone: "", email: "" };
 export function NewAppointmentForm({
   onClose,
   locationId: initialLocationId = null,
+  resourceId: initialResourceId = null,
+  date: initialDate,
+  time: initialTime = null,
 }: {
   onClose: () => void;
   /** The location the agenda is showing, to start there. */
   locationId?: string | null;
+  /** The professional the agenda is showing, to start with them. */
+  resourceId?: string | null;
+  /** The day and time clicked on the agenda, to start there if it's free. */
+  date?: string;
+  time?: string | null;
 }) {
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? "es";
@@ -65,23 +73,28 @@ export function NewAppointmentForm({
       (service) => service.active && (!location || location.serviceIds.includes(service.id)),
     ) ?? [];
   const [serviceId, setServiceId] = useState<string | null>(null);
-  const [resourceId, setResourceId] = useState<string | null>(
-    isProfessional ? business.access.resourceId : null,
-  );
-  const [date, setDate] = useState(today);
-  const [time, setTime] = useState<string | null>(null);
+  const [pickedResourceId, setResourceId] = useState<string | null>(initialResourceId);
+  const [date, setDate] = useState(initialDate ?? today);
+  const [pickedTime, setTime] = useState<string | null>(null);
+  // The time clicked on the agenda: taken when it's free, whatever the service.
+  const [wantedTime, setWantedTime] = useState(initialTime);
   const [errors, setErrors] = useState<FieldErrors>({});
 
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(query), 250);
     return () => clearTimeout(timer);
   }, [query]);
-  // Start on the first service the location offers once they load.
+  const preferred = professionals.data?.find(
+    (professional) => professional.id === initialResourceId,
+  );
+  // Start on the first service the location offers once they load, better one that whoever the
+  // agenda is showing gives.
   useEffect(() => {
     if (activeServices.some((service) => service.id === serviceId)) return;
-    const first = activeServices[0]?.id ?? null;
+    const theirs = activeServices.find((service) => preferred?.serviceIds.includes(service.id));
+    const first = (theirs ?? activeServices[0])?.id ?? null;
     if (first !== serviceId) setServiceId(first);
-  }, [serviceId, activeServices]);
+  }, [serviceId, activeServices, preferred]);
 
   const results = useCustomerSearch(business.id, debounced);
   const slots = useNewAppointmentSlots(business.id, locationId, serviceId, date);
@@ -91,9 +104,15 @@ export function NewAppointmentForm({
       professional.serviceIds.includes(serviceId) &&
       (!location || location.resourceIds.includes(professional.id)),
   );
+  // Whoever doesn't give the service, or doesn't work there, can't be picked for it.
+  const resourceId = isProfessional
+    ? business.access.resourceId
+    : (team.find((professional) => professional.id === pickedResourceId)?.id ?? null);
   const times = (slots.data ?? []).filter(
     (slot) => resourceId === null || slot.resourceIds.includes(resourceId),
   );
+  const wantedIsFree = times.some((slot) => slot.time === wantedTime);
+  const time = pickedTime ?? (wantedIsFree ? wantedTime : null);
   const me = professionals.data?.find((professional) => professional.id === resourceId);
 
   const save = () => {
@@ -131,6 +150,7 @@ export function NewAppointmentForm({
         }
         if (error instanceof ApiError && error.code === "slot_taken") {
           setTime(null);
+          setWantedTime(null);
           slots.refetch();
         }
         toast.error(errorMessage(t, error));
@@ -392,6 +412,7 @@ export function NewAppointmentForm({
             onChange={(range) => {
               setDate(range.start);
               setTime(null);
+              setWantedTime(null);
             }}
             min={today}
             locale={language}
@@ -399,6 +420,11 @@ export function NewAppointmentForm({
           />
           <div>
             <p className="mb-2 text-sm font-medium text-zinc-800">{t("agenda.newTime")}</p>
+            {slots.isSuccess && times.length > 0 && wantedTime && !time && (
+              <p className="mb-2 text-[13px] text-zinc-500">
+                {t("agenda.wantedTaken", { time: wantedTime })}
+              </p>
+            )}
             {slots.isPending ? (
               <Spinner />
             ) : times.length === 0 ? (

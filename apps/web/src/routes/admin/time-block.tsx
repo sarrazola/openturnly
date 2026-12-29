@@ -14,16 +14,27 @@ import { formatDay } from "../../lib/format.ts";
 import { errorMessage, type FieldErrors, fieldMessage, validate } from "../../lib/forms.ts";
 import { useBusinessContext } from "./business.tsx";
 
+/** "09:00" and 60 is "10:00"; never past the end of the day. */
+function timeAfter(time: string, length: number) {
+  const minutes = Math.min(parseTime(time) + length, 23 * 60 + 59);
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
 /**
  * Takes part of a day off the agenda: a meeting, an errand. Admins block anyone's time or the
  * whole business's; professionals, their own.
  */
 export function TimeBlockForm({
   resourceId: initialResourceId,
+  date: initialDate,
+  time: initialTime,
   onClose,
 }: {
   /** The professional the agenda is showing, to start with them. */
   resourceId: string | null;
+  /** The day and time clicked on the agenda, to start there. */
+  date?: string;
+  time?: string | null;
   onClose: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -35,20 +46,17 @@ export function TimeBlockForm({
   const today = todayIn(business.timezone);
   // An owner or admin who takes appointments most likely blocks their own time.
   const [resourceId, setResourceId] = useState(initialResourceId || access.resourceId || "");
-  const [date, setDate] = useState(today);
-  const [start, setStart] = useState("09:00");
-  const [end, setEnd] = useState("10:00");
+  const [date, setDate] = useState(initialDate ?? today);
+  const [start, setStart] = useState(initialTime ?? "09:00");
+  const [end, setEnd] = useState(() => timeAfter(initialTime ?? "09:00", 60));
   const [reason, setReason] = useState("");
   const [errors, setErrors] = useState<FieldErrors>({});
 
   const changeStart = (next: string) => {
     // The end moves along, so the block keeps its length.
     const length = parseTime(end) - parseTime(start);
-    const minutes = Math.min(parseTime(next) + Math.max(length, 0), 23 * 60 + 59);
     setStart(next);
-    setEnd(
-      `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`,
-    );
+    setEnd(timeAfter(next, Math.max(length, 0)));
   };
 
   const save = () => {

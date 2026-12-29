@@ -636,6 +636,48 @@ describe("the main calendar", () => {
     expect((await book(online.id, "09:00", pablo.id)).status).toBe(201);
   });
 
+  it("shows the team those hours in the agenda: when, not what, and never twice", async () => {
+    const { owner, google, base, date, online, pablo, juan, juanClient, book } =
+      await mainCalendarShop();
+    const path = (from = "00:00:00", days = 1) => {
+      const start = Date.parse(`${date}T${from}-05:00`);
+      return `${base}/time-blocks/outside?${new URLSearchParams({
+        from: new Date(start).toISOString(),
+        to: new Date(start + days * 86_400_000).toISOString(),
+      })}`;
+    };
+    const at = (time: string) => new Date(`${date}T${time}:00-05:00`).toISOString();
+    expect((await owner.get(path())).body).toEqual({ available: false, busy: [] });
+
+    // Its own copy of an appointment is already in the agenda.
+    await connect(owner, "code-owner");
+    await book(online.id, "09:00", pablo.id);
+    ownEvent(google, "dentist", date, ["11:00", "12:00"]);
+    ownEvent(google, "lunch", date, ["11:30", "12:30"]);
+    const hours = {
+      resourceId: pablo.id,
+      resourceName: "Pablo",
+      startsAt: at("11:00"),
+      endsAt: at("12:30"),
+    };
+    expect((await owner.get(path())).body).toEqual({ available: true, busy: [hours] });
+    // Cut to what was asked for.
+    expect((await owner.get(path("12:00:00"))).body.busy).toEqual([
+      { ...hours, startsAt: at("12:00") },
+    ]);
+
+    // Professionals see their own only; without a calendar of theirs, nothing.
+    expect((await juanClient.get(path())).body).toEqual({ available: false, busy: [] });
+    await connect(juanClient, "code-juan");
+    const own = (await juanClient.get(path())).body;
+    expect(own.available).toBe(true);
+    expect(new Set(own.busy.map((item: { resourceId: string }) => item.resourceId))).toEqual(
+      new Set([juan.id]),
+    );
+
+    expect((await owner.get(path("00:00:00", 90))).status).toBe(400);
+  });
+
   it("an all-day event closes the day, unless its owner doesn't want theirs counted", async () => {
     const { owner, google, business, date, pablo, free } = await mainCalendarShop();
     ownEvent(google, "trip", date, null);

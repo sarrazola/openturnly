@@ -15,11 +15,14 @@ import {
   ArrowUpRight,
   Banknote,
   CalendarClock,
+  CalendarX2,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Circle,
   Contact,
+  Eye,
+  EyeOff,
   Lock,
   Mail,
   Phone,
@@ -51,7 +54,7 @@ import {
   Select,
   Spinner,
 } from "../../components/ui.tsx";
-import type { Appointment, TimeBlock, WeeklyRange } from "../../lib/api.ts";
+import type { Appointment, OutsideBusy, TimeBlock, WeeklyRange } from "../../lib/api.ts";
 import { useProtection } from "../../lib/businesses.ts";
 import {
   useAppointmentSlots,
@@ -60,6 +63,7 @@ import {
   useHoursAt,
   useLocations,
   useNoShow,
+  useOutsideBusy,
   useProfessionals,
   useRescheduleAppointment,
   useServices,
@@ -68,6 +72,7 @@ import {
 import { cn } from "../../lib/cn.ts";
 import { errorMessage } from "../../lib/forms.ts";
 import { useSale } from "../../lib/sales.ts";
+import { busyKey, ClickableSlots, type Slot } from "./agenda-slots.tsx";
 import { AppointmentsList, bookedVia } from "./appointments-list.tsx";
 import { publicUrl, useBusinessContext } from "./business.tsx";
 import { CheckoutModal, DepositModal } from "./checkout.tsx";
@@ -77,6 +82,9 @@ import { TimeBlockDetails, TimeBlockForm } from "./time-block.tsx";
 
 /** One per professional on the calendar, starting with OpenTurnly's petrol. */
 const COLORS = ["#0f766e", "#0284c7", "#d97706", "#db2777", "#65a30d", "#7c3aed", "#475569"];
+
+/** Whether the agenda shows the hours taken in Google, remembered in this browser. */
+const SHOW_BUSY_KEY = "openturnly.agenda.outside-busy";
 
 type View = "timeGridDay" | "timeGridThreeDay" | "timeGridWeek" | "dayGridMonth" | "list";
 
@@ -92,7 +100,8 @@ export function AgendaPage() {
   const calendar = useRef<FullCalendar>(null);
   const isMobile = typeof window !== "undefined" && window.innerWidth < 768;
   const [view, setView] = useState<View>(isMobile ? "list" : "timeGridWeek");
-  const [creating, setCreating] = useState(false);
+  // The form that's open, from its button or from a slot of the calendar.
+  const [creating, setCreating] = useState<Partial<Slot> | null>(null);
   // Professionals see only their own appointments (the server filters them too).
   const isProfessional = business.access.role === "professional";
   const protection = useProtection(business.id, !isProfessional);
@@ -103,13 +112,15 @@ export function AgendaPage() {
   const [resourceFilter, setResourceFilter] = useState("");
   const [locationFilter, setLocationFilter] = useState("");
   const [selected, setSelected] = useState<Appointment | null>(null);
-  const [blocking, setBlocking] = useState(false);
+  const [blocking, setBlocking] = useState<Partial<Slot> | null>(null);
   const [openBlock, setOpenBlock] = useState<TimeBlock | null>(null);
+  const [showBusy, setShowBusy] = useState(() => localStorage.getItem(SHOW_BUSY_KEY) !== "off");
   // The professional an owner or admin is, when they take appointments too.
   const ownId = isProfessional ? null : business.access.resourceId;
 
   const appointments = useAppointments(business.id, range);
   const blocks = useTimeBlocks(business.id, range);
+  const outside = useOutsideBusy(business.id, range);
   const professionals = useProfessionals(business.id);
   const services = useServices(business.id);
   const locations = useLocations(business.id);
@@ -178,6 +189,20 @@ export function AgendaPage() {
       extendedProps: { block },
     }));
 
+  // Hours taken in people's own Google calendars, greyed with the colour of whose they are.
+  const taken: EventInput[] = (showBusy ? (outside.data?.busy ?? []) : [])
+    .filter((busy) => !resourceFilter || busy.resourceId === resourceFilter)
+    .map((busy) => ({
+      id: busyKey(busy),
+      title: t("agenda.busy.title"),
+      start: toWallClock(busy.startsAt),
+      end: toWallClock(busy.endsAt),
+      backgroundColor: "var(--color-zinc-100)",
+      borderColor: colorOf(busy.resourceId),
+      textColor: "var(--color-zinc-700)",
+      extendedProps: { busy },
+    }));
+
   // The opening hours of the locations shown, shaded on the calendar.
   const openRanges = Object.values(hours ?? {}).flatMap((at) => at.business);
   const allRanges = Object.values(hours ?? {}).flatMap((at) => [
@@ -236,7 +261,7 @@ export function AgendaPage() {
             </a>
             <Button
               variant="secondary"
-              onClick={() => setBlocking(true)}
+              onClick={() => setBlocking({})}
               disabled={isProfessional && !business.access.resourceId}
             >
               <Lock className="size-4" aria-hidden />
@@ -244,7 +269,7 @@ export function AgendaPage() {
             </Button>
             <Button
               data-tour="agenda-new"
-              onClick={() => setCreating(true)}
+              onClick={() => setCreating({})}
               disabled={isProfessional && !business.access.resourceId}
               title={
                 isProfessional && !business.access.resourceId ? t("errors.no_profile") : undefined
@@ -362,6 +387,25 @@ export function AgendaPage() {
                   ))}
               </Select>
             )}
+            {view !== "list" && outside.data?.available && (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-pressed={showBusy}
+                title={t("agenda.busy.toggleHint")}
+                onClick={() => {
+                  localStorage.setItem(SHOW_BUSY_KEY, showBusy ? "off" : "on");
+                  setShowBusy(!showBusy);
+                }}
+              >
+                {showBusy ? (
+                  <Eye className="size-4" aria-hidden />
+                ) : (
+                  <EyeOff className="size-4" aria-hidden />
+                )}
+                {t("agenda.busy.toggle")}
+              </Button>
+            )}
             <div
               className="inline-flex rounded-md bg-zinc-100 p-0.5"
               role="tablist"
@@ -402,46 +446,59 @@ export function AgendaPage() {
                 <Alert>{errorMessage(t, appointments.error)}</Alert>
               </div>
             )}
-            <div className="openturnly-calendar">
-              <FullCalendar
-                ref={calendar}
-                plugins={[timeGridPlugin, dayGridPlugin]}
-                initialView={view}
-                views={{ timeGridThreeDay: { type: "timeGrid", duration: { days: 3 } } }}
-                headerToolbar={false}
-                locales={[esLocale]}
-                locale={i18n.resolvedLanguage === "es" ? "es" : "en"}
-                timeZone="UTC"
-                now={() => toWallClock(new Date().toISOString())}
-                firstDay={1}
-                height="auto"
-                allDaySlot={false}
-                nowIndicator
-                expandRows
-                slotMinTime={slotMinTime}
-                slotMaxTime={slotMaxTime}
-                slotDuration="00:30:00"
-                // Appointments at the same time sit side by side instead of on top of each other.
-                slotEventOverlap={false}
-                slotLabelInterval="01:00"
-                dayHeaderFormat={{ weekday: "short", day: "numeric" }}
-                businessHours={openRanges.map((range) => ({
-                  daysOfWeek: [range.weekday],
-                  startTime: range.start,
-                  endTime: range.end,
-                }))}
-                eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
-                slotLabelFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
-                events={[...events, ...blocked]}
-                eventContent={(info: EventContentArg) => <EventCard info={info} />}
-                datesSet={onDatesSet}
-                eventClick={(info: EventClickArg) => {
-                  const { appointment, block } = info.event.extendedProps;
-                  if (block) setOpenBlock(block as TimeBlock);
-                  else setSelected(appointment as Appointment);
-                }}
-              />
-            </div>
+            <ClickableSlots
+              disabled={isProfessional && !business.access.resourceId}
+              onAppointment={setCreating}
+              onBlock={setBlocking}
+              busy={outside.data?.busy}
+            >
+              <div className="openturnly-calendar">
+                <FullCalendar
+                  ref={calendar}
+                  plugins={[timeGridPlugin, dayGridPlugin]}
+                  initialView={view}
+                  views={{
+                    timeGridThreeDay: { type: "timeGrid", duration: { days: 3 } },
+                    // A month's columns are weekdays, not dates.
+                    dayGridMonth: { dayHeaderFormat: { weekday: "short" } },
+                  }}
+                  headerToolbar={false}
+                  locales={[esLocale]}
+                  locale={i18n.resolvedLanguage === "es" ? "es" : "en"}
+                  timeZone="UTC"
+                  now={() => toWallClock(new Date().toISOString())}
+                  firstDay={1}
+                  height="auto"
+                  allDaySlot={false}
+                  nowIndicator
+                  expandRows
+                  slotMinTime={slotMinTime}
+                  slotMaxTime={slotMaxTime}
+                  slotDuration="00:30:00"
+                  // Appointments at the same time sit side by side instead of on top of each other.
+                  slotEventOverlap={false}
+                  slotLabelInterval="01:00"
+                  dayHeaderFormat={{ weekday: "short", day: "numeric" }}
+                  businessHours={openRanges.map((range) => ({
+                    daysOfWeek: [range.weekday],
+                    startTime: range.start,
+                    endTime: range.end,
+                  }))}
+                  eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
+                  slotLabelFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
+                  events={[...events, ...blocked, ...taken]}
+                  eventContent={(info: EventContentArg) => <EventCard info={info} />}
+                  datesSet={onDatesSet}
+                  eventClick={(info: EventClickArg) => {
+                    const { appointment, block, busy } = info.event.extendedProps;
+                    // Others can still be booked then: the slot behind it answers instead.
+                    if (busy) return;
+                    if (block) setOpenBlock(block as TimeBlock);
+                    else setSelected(appointment as Appointment);
+                  }}
+                />
+              </div>
+            </ClickableSlots>
           </>
         )}
       </Card>
@@ -449,12 +506,20 @@ export function AgendaPage() {
       {selected && <AppointmentDetails appointment={selected} onClose={() => setSelected(null)} />}
       {openBlock && <TimeBlockDetails block={openBlock} onClose={() => setOpenBlock(null)} />}
       {blocking && (
-        <TimeBlockForm resourceId={resourceFilter || null} onClose={() => setBlocking(false)} />
+        <TimeBlockForm
+          resourceId={resourceFilter || null}
+          date={blocking.date}
+          time={blocking.time}
+          onClose={() => setBlocking(null)}
+        />
       )}
       {creating && (
         <NewAppointmentForm
           locationId={locationFilter || null}
-          onClose={() => setCreating(false)}
+          resourceId={resourceFilter || null}
+          date={creating.date}
+          time={creating.time}
+          onClose={() => setCreating(null)}
         />
       )}
     </>
@@ -463,7 +528,37 @@ export function AgendaPage() {
 
 function EventCard({ info }: { info: EventContentArg }) {
   const block = info.event.extendedProps.block as TimeBlock | undefined;
+  const busy = info.event.extendedProps.busy as OutsideBusy | undefined;
   const start = info.timeText.split(/\s*[-–]\s*/)[0];
+  if (busy && info.view.type === "dayGridMonth") {
+    return (
+      <span
+        data-busy={info.event.id}
+        className="flex min-w-0 items-center gap-1.5 px-1 text-[11px] text-zinc-500"
+      >
+        <span className="tabular-nums">{start}</span>
+        <span className="truncate">
+          {[info.event.title, busy.resourceName].filter(Boolean).join(" · ")}
+        </span>
+      </span>
+    );
+  }
+  if (busy) {
+    return (
+      <div
+        data-busy={info.event.id}
+        className="flex h-full min-w-0 items-start gap-1.5 overflow-hidden px-2 py-1 text-[11px] leading-snug text-zinc-600"
+      >
+        <CalendarX2 className="mt-0.5 size-3 shrink-0" aria-hidden />
+        <span className="min-w-0">
+          <span className="block truncate font-medium text-zinc-700">{info.event.title}</span>
+          {busy.resourceName && (
+            <span className="block truncate text-zinc-500">{busy.resourceName}</span>
+          )}
+        </span>
+      </div>
+    );
+  }
   if (block) {
     return (
       <div className="flex h-full min-w-0 items-start gap-1.5 overflow-hidden px-2 py-1 text-[11px] leading-snug text-zinc-600">

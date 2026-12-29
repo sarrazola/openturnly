@@ -41,7 +41,7 @@ const PROFESSIONAL_ROUTES: [string, RegExp][] = [
   ["GET", /^\/hours$/],
   ["GET", /^\/locations$/],
   // Their own time off the agenda (the routes keep them to it).
-  ["GET", /^\/time-blocks$/],
+  ["GET", /^\/time-blocks(\/outside)?$/],
   ["POST", /^\/time-blocks$/],
   ["DELETE", /^\/time-blocks\/[^/]+$/],
 ];
