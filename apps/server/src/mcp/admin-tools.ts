@@ -279,6 +279,8 @@ export function registerAdminTools(tool: Tool, ctx: ToolContext) {
     mode: "in_person" | "online";
     bufferBeforeMin: number;
     bufferAfterMin: number;
+    assignment: "balanced" | "priority";
+    assignmentOrder: string[];
     listed: boolean;
     active: boolean;
   }) => ({
@@ -290,9 +292,22 @@ export function registerAdminTools(tool: Tool, ctx: ToolContext) {
     online: service.mode === "online",
     margin_before_minutes: service.bufferBeforeMin,
     margin_after_minutes: service.bufferAfterMin,
+    assignment: service.assignment,
+    ...(service.assignment === "priority" ? { assignment_priority: service.assignmentOrder } : {}),
     on_booking_page: service.listed,
     active: service.active,
   });
+
+  const assignmentField = z
+    .enum(["balanced", "priority"])
+    .optional()
+    .describe(
+      "Who gets a booking made with any professional: balanced shares them out evenly; priority gives it to the first one free in assignment_priority",
+    );
+  const priorityField = z
+    .array(id)
+    .optional()
+    .describe("With assignment priority: professional ids, first choice first");
 
   tool(
     "create_service",
@@ -322,6 +337,8 @@ export function registerAdminTools(tool: Tool, ctx: ToolContext) {
           .max(240)
           .optional()
           .describe("Minutes the professional keeps free after it"),
+        assignment: assignmentField,
+        assignment_priority: priorityField,
         on_booking_page: z
           .boolean()
           .optional()
@@ -345,6 +362,8 @@ export function registerAdminTools(tool: Tool, ctx: ToolContext) {
             ? { bufferAfterMin: args.margin_after_minutes }
             : {}),
           ...(args.on_booking_page !== undefined ? { listed: args.on_booking_page } : {}),
+          ...(args.assignment ? { assignment: args.assignment } : {}),
+          ...(args.assignment_priority ? { assignmentOrder: args.assignment_priority } : {}),
         },
       );
       return serviceResult(service);
@@ -378,6 +397,8 @@ export function registerAdminTools(tool: Tool, ctx: ToolContext) {
           .max(240)
           .optional()
           .describe("Minutes the professional keeps free after it"),
+        assignment: assignmentField,
+        assignment_priority: priorityField,
         on_booking_page: z
           .boolean()
           .optional()
@@ -396,6 +417,8 @@ export function registerAdminTools(tool: Tool, ctx: ToolContext) {
           bufferBeforeMin: args.margin_before_minutes,
           bufferAfterMin: args.margin_after_minutes,
           listed: args.on_booking_page,
+          assignment: args.assignment,
+          assignmentOrder: args.assignment_priority,
           active: args.active,
         }).filter(([, value]) => value !== undefined),
       );

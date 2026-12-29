@@ -9,6 +9,8 @@ import { apiError } from "./http.ts";
 /**
  * How a user works in one business. The instance "owner" can do everything everywhere;
  * an "admin" everything in that business; a "professional" only their own appointments.
+ * `resourceId` is the professional they are: what a "professional" is limited to, and for
+ * owners and admins who take appointments too, just which ones are theirs.
  */
 export type BusinessAccess = {
   role: "owner" | BusinessRole;
@@ -32,9 +34,16 @@ export async function findBusinessWithAccess(
   businessId: string,
 ): Promise<{ business: Business; access: BusinessAccess }> {
   if (user.role === "owner") {
-    const [business] = await db.select().from(businesses).where(byIdOrShortId(businessId));
-    if (!business) throw apiError(404, "business_not_found");
-    return { business, access: { role: "owner", resourceId: null } };
+    const [row] = await db
+      .select({ business: businesses, resourceId: businessMembers.resourceId })
+      .from(businesses)
+      .leftJoin(
+        businessMembers,
+        and(eq(businessMembers.businessId, businesses.id), eq(businessMembers.userId, user.id)),
+      )
+      .where(byIdOrShortId(businessId));
+    if (!row) throw apiError(404, "business_not_found");
+    return { business: row.business, access: { role: "owner", resourceId: row.resourceId } };
   }
   const [row] = await db
     .select({

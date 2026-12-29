@@ -1,10 +1,11 @@
 import {
   addDays,
   type BookingRules,
+  type Interval,
   instantToZoned,
   type ResourceSchedule,
 } from "@openturnly/core";
-import { and, eq, gt, gte, inArray, lt, lte, ne } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNull, lt, lte, ne } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import {
   appointments,
@@ -16,6 +17,7 @@ import {
   resourceLocations,
   resourceServices,
   resources,
+  timeBlocks,
   weeklyHours,
 } from "../db/schema.ts";
 import { closedHolidayDates } from "./holidays.ts";
@@ -33,6 +35,21 @@ export function bookingRules(business: Business): BookingRules {
   };
 }
 
+export type ScheduleOptions = {
+  /** An appointment being moved: its own time doesn't count as busy. */
+  ignoreAppointmentId?: string;
+  /**
+   * Only these professionals (`null`: nobody in particular, for a location without them).
+   * Online services are limited to who can host their call.
+   */
+  onlyResources?: ReadonlySet<string | null>;
+  /**
+   * Time taken outside OpenTurnly, by professional: what's in their connected calendars (see
+   * `busyTimes` in lib/calendar-sync.ts). Read it before opening a transaction.
+   */
+  outsideBusy?: ReadonlyMap<string | null, readonly Interval[]>;
+};
+
 /**
  * Builds the schedules the availability engine needs for one service at one location
  * between two dates. With `resourceId` null it includes everyone at the location offering
@@ -48,13 +65,7 @@ export async function loadSchedules(
   resourceId: string | null,
   fromDate: string,
   toDate: string,
-  /** An appointment being moved: its own time doesn't count as busy. */
-  ignoreAppointmentId?: string,
-  /**
-   * Only these professionals (`null`: nobody in particular, for a location without them).
-   * Online services are limited to who can host their call.
-   */
-  onlyResources?: ReadonlySet<string | null>,
+  { ignoreAppointmentId, onlyResources, outsideBusy }: ScheduleOptions = {},
 ): Promise<ResourceSchedule[]> {
   const [offeredHere] = await db
     .select({ id: locationServices.serviceId })
@@ -184,6 +195,22 @@ export async function loadSchedules(
       ),
     );
 
+  const blocks = await db
+    .select({
+      resourceId: timeBlocks.resourceId,
+      start: timeBlocks.startsAt,
+      end: timeBlocks.endsAt,
+    })
+    .from(timeBlocks)
+    .where(
+      and(
+        eq(timeBlocks.businessId, business.id),
+        isNull(timeBlocks.removedAt),
+        lt(timeBlocks.startsAt, windowEnd),
+        gt(timeBlocks.endsAt, windowStart),
+      ),
+    );
+
   return candidates.map((candidate) => {
     const own = hours.filter((range) => candidate !== null && range.resourceId === candidate);
     // Without professionals the location takes one appointment at a time.
@@ -206,34 +233,18 @@ export async function loadSchedules(
           .map((row) => row.date),
       ]),
       // Each appointment keeps its own margins free too.
-      busy: theirs.map((row) => ({
-        start: row.start.getTime() - row.before * 60_000,
-        end: row.end.getTime() + row.after * 60_000,
-      })),
+      busy: [
+        ...theirs.map((row) => ({
+          start: row.start.getTime() - row.before * 60_000,
+          end: row.end.getTime() + row.after * 60_000,
+        })),
+        ...blocks
+          .filter((row) => row.resourceId === null || row.resourceId === candidate)
+          .map((row) => ({ start: row.start.getTime(), end: row.end.getTime() })),
+        ...(outsideBusy?.get(candidate) ?? []),
+      ],
       dailyLimit: ownLimit ?? business.maxDailyAppointments,
       dailyCounts,
     };
   });
-}
-
-/** For "anyone available", spread the work: the professional with the fewest bookings that day. */
-export function pickLeastBusy(
-  candidates: (string | null)[],
-  schedules: ResourceSchedule[],
-  slotStart: number,
-): string | null {
-  const dayStart = slotStart - 12 * 60 * 60_000;
-  const dayEnd = slotStart + 12 * 60 * 60_000;
-  let best: string | null = candidates[0] ?? null;
-  let bestLoad = Number.POSITIVE_INFINITY;
-  for (const candidate of candidates) {
-    const schedule = schedules.find((s) => s.resourceId === candidate);
-    const load =
-      schedule?.busy.filter((busy) => busy.start >= dayStart && busy.start < dayEnd).length ?? 0;
-    if (load < bestLoad) {
-      best = candidate;
-      bestLoad = load;
-    }
-  }
-  return best;
 }

@@ -4,6 +4,7 @@ import type {
   ProfessionalInput,
   ServiceInput,
   StaffBookingInput,
+  TimeBlockInput,
   WeeklyHoursInput,
 } from "@openturnly/core";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,6 +18,8 @@ import {
   type Location,
   type Professional,
   type Service,
+  type TeamAccount,
+  type TimeBlock,
   type WeeklyRange,
 } from "./api.ts";
 
@@ -31,6 +34,7 @@ export function businessKeys(businessId: string) {
     closures: ["businesses", businessId, "closures"],
     appointments: ["businesses", businessId, "appointments"],
     holidays: ["businesses", businessId, "holidays"],
+    timeBlocks: ["businesses", businessId, "time-blocks"],
   } as const;
   return { base, keys };
 }
@@ -99,13 +103,20 @@ export function useServiceMutations(businessId: string) {
   };
 }
 
-export function useProfessionals(businessId: string) {
+type Team = { professionals: Professional[]; accounts: TeamAccount[] };
+
+const teamQuery = (businessId: string) => {
   const { base, keys } = businessKeys(businessId);
-  return useQuery({
-    queryKey: keys.professionals,
-    queryFn: async () =>
-      (await api<{ professionals: Professional[] }>(`${base}/professionals`)).professionals,
-  });
+  return { queryKey: keys.professionals, queryFn: () => api<Team>(`${base}/professionals`) };
+};
+
+export function useProfessionals(businessId: string) {
+  return useQuery({ ...teamQuery(businessId), select: (team) => team.professionals });
+}
+
+/** Everyone who can sign in to the business (for its admins). */
+export function useTeamAccounts(businessId: string) {
+  return useQuery({ ...teamQuery(businessId), select: (team) => team.accounts });
 }
 
 export function useProfessionalMutations(businessId: string) {
@@ -115,6 +126,12 @@ export function useProfessionalMutations(businessId: string) {
     queryClient.invalidateQueries({ queryKey: keys.professionals });
     queryClient.invalidateQueries({ queryKey: keys.hours });
     queryClient.invalidateQueries({ queryKey: keys.locations });
+    // Which professional the signed-in person is can change here: their access to the
+    // business (in the list and on its own) and what goes to their calendar.
+    queryClient.invalidateQueries({
+      predicate: ({ queryKey }) => queryKey[0] === "businesses" && queryKey.length <= 2,
+    });
+    queryClient.invalidateQueries({ queryKey: ["me", "calendar"] });
   };
   return {
     /**
@@ -233,6 +250,46 @@ export function useClosures(businessId: string) {
     }),
     remove: useMutation({
       mutationFn: (id: string) => api(`${base}/closures/${id}`, { method: "DELETE" }),
+      onSuccess,
+    }),
+  };
+}
+
+/** Blocked hours between two instants, for the agenda. */
+export function useTimeBlocks(businessId: string, range: { from: string; to: string } | null) {
+  const { base, keys } = businessKeys(businessId);
+  return useQuery({
+    queryKey: [...keys.timeBlocks, range],
+    enabled: range !== null,
+    queryFn: async () =>
+      (
+        await api<{ blocks: TimeBlock[] }>(
+          `${base}/time-blocks?${new URLSearchParams({ from: range?.from ?? "", to: range?.to ?? "" })}`,
+        )
+      ).blocks,
+  });
+}
+
+export function useTimeBlockMutations(businessId: string) {
+  const { base, keys } = businessKeys(businessId);
+  const queryClient = useQueryClient();
+  const onSuccess = () => {
+    queryClient.invalidateQueries({ queryKey: keys.timeBlocks });
+    // The free times shown in the booking forms.
+    queryClient.invalidateQueries({ queryKey: keys.appointments });
+  };
+  return {
+    /** Also says how many appointments are booked in that time; they stay. */
+    add: useMutation({
+      mutationFn: (body: TimeBlockInput) =>
+        api<{ block: TimeBlock; appointments: number }>(`${base}/time-blocks`, {
+          method: "POST",
+          body,
+        }),
+      onSuccess,
+    }),
+    remove: useMutation({
+      mutationFn: (id: string) => api(`${base}/time-blocks/${id}`, { method: "DELETE" }),
       onSuccess,
     }),
   };

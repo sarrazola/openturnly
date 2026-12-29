@@ -48,6 +48,8 @@ export function calendarAccountRoutes({ db, calendar }: Deps) {
         : [];
     return {
       available: calendar.available,
+      // What connecting gives now: someone connected with less has to connect again to get it.
+      access: calendar.access,
       connection: view.connection,
       businesses: view.businesses
         .map((place) => ({
@@ -56,6 +58,8 @@ export function calendarAccountRoutes({ db, calendar }: Deps) {
           role: place.role,
           enabled: place.enabled,
           resourceIds: place.resourceIds,
+          ownResourceId: place.resourceId,
+          blocksTimes: place.blocksTimes,
           failing: place.failing,
           professionals:
             place.role === "professional"
@@ -137,11 +141,12 @@ export function googleConsentRoutes({ config, calendar }: Deps) {
         return back("failed");
       }
       // Google's consent screen lets people untick the calendar: without it there's nothing to do.
-      if (!tokens.calendarGranted) {
+      const { access } = tokens;
+      if (!access) {
         await revokeToken(config, tokens.refreshToken);
         return back("calendar_not_allowed");
       }
-      await calendar.connect(user.id, tokens);
+      await calendar.connect(user.id, { ...tokens, access });
       return back("connected");
     });
 }

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { CalendarAccess } from "./db/schema.ts";
 import { type BookingGuardSettings, DEFAULT_GUARD_SETTINGS } from "./lib/booking-guard.ts";
 import { loadPushSettings, type PushSettings } from "./lib/push.ts";
 
@@ -45,6 +46,12 @@ export type GoogleSettings = {
    * lib/google-calendar.ts, `returnOrigin`).
    */
   redirectUrl: string;
+  /**
+   * What connecting asks for: "separate", only a calendar of its own per business; "primary",
+   * the person's main calendar, with their busy times read back. The second one's scope is
+   * sensitive: Google reviews apps that ask for it.
+   */
+  calendarAccess: CalendarAccess;
 };
 
 export type Config = {
@@ -155,6 +162,7 @@ function loadGoogleSettings(env: NodeJS.ProcessEnv, appUrl: string): GoogleSetti
     clientId,
     clientSecret,
     redirectUrl: env.GOOGLE_REDIRECT_URL || `${appUrl}/api/integrations/google/callback`,
+    calendarAccess: env.GOOGLE_CALENDAR_ACCESS === "primary" ? "primary" : "separate",
   };
 }
 

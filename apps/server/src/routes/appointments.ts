@@ -22,12 +22,13 @@ import {
 } from "../db/schema.ts";
 import type { BusinessAccess } from "../lib/access.ts";
 import { closedError, moveAppointment, staffRules } from "../lib/appointment-changes.ts";
+import { assignProfessional } from "../lib/assignment.ts";
 import { newBookingCode } from "../lib/codes.ts";
 import { matchCustomer, saveBookingCustomer } from "../lib/customers.ts";
 import { apiError, type BusinessEnv, type Deps, parseBody } from "../lib/http.ts";
 import { resolveLocation } from "../lib/locations.ts";
 import { chargedAppointments } from "../lib/sales.ts";
-import { loadSchedules, pickLeastBusy } from "../lib/schedules.ts";
+import { loadSchedules } from "../lib/schedules.ts";
 
 const rangeQuery = z.object({
   from: z.iso.datetime({ offset: true }),
@@ -99,16 +100,10 @@ export function appointmentRoutes({ db, automations, notifications, calendar }: 
     if (!isDateString(date)) throw apiError(400, "invalid_date");
     const location = await resolveLocation(db, business.id, locationId, { forBooking: true });
     const service = await findService(business.id, serviceId);
-    const schedules = await loadSchedules(
-      db,
-      business,
-      location.id,
-      service.id,
-      null,
-      date,
-      date,
+    const schedules = await loadSchedules(db, business, location.id, service.id, null, date, date, {
       ignoreAppointmentId,
-    );
+      outsideBusy: await calendar.busyTimes(business, date, date),
+    });
     const own = access.role === "professional" ? access.resourceId : null;
     return slotsForDate(date, service, schedules, staffRules(business), Date.now())
       .map((slot) => ({
@@ -267,6 +262,10 @@ export function appointmentRoutes({ db, automations, notifications, calendar }: 
         const service = await findService(business.id, input.serviceId);
         const startsAt = zonedTimeToInstant(input.date, parseTime(input.time), business.timezone);
         const endsAt = startsAt + service.durationMin * 60_000;
+        // Read before the transaction: Google mustn't hold up the business's booking queue.
+        const outsideBusy = await calendar.busyTimes(business, input.date, input.date, {
+          fresh: true,
+        });
 
         const appointment = await db.transaction(async (tx) => {
           await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${business.id}, 0))`);
@@ -315,6 +314,7 @@ export function appointmentRoutes({ db, automations, notifications, calendar }: 
             resourceId,
             input.date,
             input.date,
+            { outsideBusy },
           );
           const slot = slotsForDate(
             input.date,
@@ -324,7 +324,7 @@ export function appointmentRoutes({ db, automations, notifications, calendar }: 
             Date.now(),
           ).find((candidate) => candidate.time === input.time);
           if (!slot) throw apiError(409, "slot_taken");
-          const assigned = pickLeastBusy(slot.resourceIds, schedules, slot.start);
+          const assigned = await assignProfessional(tx, service, slot.resourceIds);
           const [resource] = assigned
             ? await tx
                 .select({ name: resources.name })
@@ -390,6 +390,7 @@ export function appointmentRoutes({ db, automations, notifications, calendar }: 
           service,
           input,
           staffRules(business),
+          await calendar.busyTimes(business, input.date, input.date, { fresh: true }),
         );
         appointment.meetingUrl = (await calendar.appointmentChanged(appointment.id)).meetingUrl;
         await automations.emit(appointment.id, "rescheduled", current.startsAt);

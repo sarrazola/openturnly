@@ -185,7 +185,11 @@ export function createNotifications({ db, push }: { db: Db; push: PushProvider |
       for (const { userId } of owners) recipients.set(userId, { isTheProfessional: false });
       for (const member of members) {
         if (member.role === "admin") {
-          recipients.set(member.userId, { isTheProfessional: false });
+          // An owner's or admin's own appointment doesn't need to say whose it is.
+          recipients.set(member.userId, {
+            isTheProfessional:
+              member.resourceId !== null && member.resourceId === appointment.resourceId,
+          });
         } else if (
           member.resourceId &&
           professionals.has(member.resourceId) &&

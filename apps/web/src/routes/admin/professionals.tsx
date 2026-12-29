@@ -19,6 +19,7 @@ import {
   useProfessionalMutations,
   useProfessionals,
   useServices,
+  useTeamAccounts,
 } from "../../lib/catalog.ts";
 import { formatDuration } from "../../lib/format.ts";
 import { errorMessage, type FieldErrors, fieldMessage, validate } from "../../lib/forms.ts";
@@ -204,6 +205,13 @@ function ProfessionalForm({
   const [maxDailyAppointments, setDailyLimit] = useState(
     professional?.maxDailyAppointments ?? null,
   );
+  // Who signs in as them. A professional's access already says it; owners and admins, here.
+  const accounts = useTeamAccounts(business.id).data ?? [];
+  const [linkedUserId, setLinkedUserId] = useState(professional?.linkedUserId ?? null);
+  const theirAccess = accounts.find(
+    (account) => account.role === "professional" && account.userId === professional?.linkedUserId,
+  );
+  const managers = accounts.filter((account) => account.role !== "professional");
   /** Their own hours at a location, or none when they follow the location's. */
   const ownAt = (locationId: string) =>
     (professional && hours[locationId]?.professionals[professional.id]) || [];
@@ -233,6 +241,7 @@ function ProfessionalForm({
       serviceCommission: Number(serviceCommission.replace(",", ".")) || 0,
       productCommission: Number(productCommission.replace(",", ".")) || 0,
       maxDailyAppointments,
+      ...(theirAccess ? {} : { linkedUserId }),
     };
     const result = validate(professionalSchema, values);
     setErrors(result.errors ?? {});
@@ -318,6 +327,32 @@ function ProfessionalForm({
             </Field>
           </div>
         </div>
+
+        <Field
+          label={t("professionals.account")}
+          optional={!theirAccess}
+          hint={theirAccess ? t("professionals.accountTheirs") : t("professionals.accountHint")}
+          error={fieldMessage(t, "linkedUserId", errors.linkedUserId)}
+        >
+          {(props) =>
+            theirAccess ? (
+              <Input {...props} readOnly value={`${theirAccess.name} · ${theirAccess.email}`} />
+            ) : (
+              <Select
+                {...props}
+                value={linkedUserId ?? ""}
+                onChange={(event) => setLinkedUserId(event.target.value || null)}
+              >
+                <option value="">{t("professionals.accountNone")}</option>
+                {managers.map((account) => (
+                  <option key={account.userId} value={account.userId}>
+                    {account.name} · {account.email}
+                  </option>
+                ))}
+              </Select>
+            )
+          }
+        </Field>
 
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium text-zinc-800">

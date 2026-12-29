@@ -1,20 +1,36 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Config, GoogleSettings } from "../config.ts";
+import type { CalendarAccess } from "../db/schema.ts";
 
 /**
  * Google's side of connected calendars: the consent that grants access, the tokens, and the
- * few Calendar API calls the sync makes. Only `calendar.app.created` is asked for, so the
- * install reaches the calendars it creates in the person's account and nothing else: never
- * their own events. Plain `fetch`, no SDK.
+ * few Calendar API calls the sync makes. One calendar permission is asked for, by
+ * `calendarAccess` (see config.ts):
+ *
+ * - "separate": `calendar.app.created`, which reaches the calendars the install creates in the
+ *   person's account and nothing else: never their own events.
+ * - "primary": `calendar.events.owned`, to write to their main calendar and to read when it's
+ *   busy. Of their own events only the times are asked for, never the titles or the guests.
+ *
+ * Plain `fetch`, no SDK.
  */
 
-export const GOOGLE_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.app.created";
-const SCOPES = ["openid", "email", GOOGLE_CALENDAR_SCOPE];
+export const CALENDAR_SCOPES: Record<CalendarAccess, string> = {
+  separate: "https://www.googleapis.com/auth/calendar.app.created",
+  primary: "https://www.googleapis.com/auth/calendar.events.owned",
+};
+/** Google's name for the main calendar of whoever the token belongs to. */
+export const PRIMARY_CALENDAR = "primary";
 const AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 /** How long someone has to answer Google's consent screen. */
 const STATE_TTL_MS = 15 * 60_000;
 /** Any single call to Google; the sync tries again later when one is slow. */
 const REQUEST_TIMEOUT_MS = 8_000;
+/** Reading busy times: a customer is waiting for the free ones. */
+const BUSY_TIMEOUT_MS = 4_000;
+/** Google's largest page, and how many are read: far more than anyone's two months. */
+const BUSY_PAGE_SIZE = 2_500;
+const BUSY_MAX_PAGES = 4;
 
 export class GoogleError extends Error {
   readonly status: number;
@@ -123,7 +139,7 @@ export function consentUrl(google: GoogleSettings, state: string) {
     client_id: google.clientId,
     redirect_uri: google.redirectUrl,
     response_type: "code",
-    scope: SCOPES.join(" "),
+    scope: ["openid", "email", CALENDAR_SCOPES[google.calendarAccess]].join(" "),
     access_type: "offline",
     // Asked every time, so Google always hands out a refresh token, even on reconnecting.
     prompt: "consent",
@@ -140,8 +156,8 @@ export type GrantedTokens = {
   /** Google's id for the account, and its address. */
   accountId: string;
   email: string | null;
-  /** Whether the person left the calendar box ticked on the consent screen. */
-  calendarGranted: boolean;
+  /** What was granted; null when the person unticked the calendar on the consent screen. */
+  access: CalendarAccess | null;
 };
 
 type TokenResponse = {
@@ -197,7 +213,9 @@ export async function exchangeCode(
     expiresAt: new Date(now + (body.expires_in ?? 3600) * 1000),
     accountId,
     email: typeof claims?.email === "string" ? claims.email : null,
-    calendarGranted: (body.scope ?? "").split(" ").includes(GOOGLE_CALENDAR_SCOPE),
+    access: (body.scope ?? "").split(" ").includes(CALENDAR_SCOPES[google.calendarAccess])
+      ? google.calendarAccess
+      : null,
   };
 }
 
@@ -255,6 +273,32 @@ export type GoogleEventInput = {
 
 export type SendUpdates = "all" | "none";
 
+/** An event as far as whether it takes time goes: nothing about what it is or who's in it. */
+export type GoogleBusyEvent = {
+  id: string;
+  /** A moment, or for all-day events a date ("YYYY-MM-DD"; the end one isn't included). */
+  start: { dateTime?: string; date?: string };
+  end: { dateTime?: string; date?: string };
+};
+
+type ListedEvent = Partial<GoogleBusyEvent> & {
+  status?: string;
+  transparency?: string;
+  eventType?: string;
+  attendees?: { self?: boolean; responseStatus?: string }[];
+};
+
+/** Not cancelled, shown as busy, not where they work from today, and not turned down. */
+function takesTime(event: ListedEvent): event is ListedEvent & GoogleBusyEvent {
+  return (
+    Boolean(event.id && event.start && event.end) &&
+    event.status !== "cancelled" &&
+    event.transparency !== "transparent" &&
+    event.eventType !== "workingLocation" &&
+    !event.attendees?.some((guest) => guest.self && guest.responseStatus === "declined")
+  );
+}
+
 export function createGoogleCalendarApi(config: Config) {
   const base = `${config.googleApiUrl}/calendar/v3`;
 
@@ -262,7 +306,11 @@ export function createGoogleCalendarApi(config: Config) {
     token: string,
     method: string,
     path: string,
-    { body, query }: { body?: unknown; query?: Record<string, string> } = {},
+    {
+      body,
+      query,
+      timeoutMs = REQUEST_TIMEOUT_MS,
+    }: { body?: unknown; query?: Record<string, string>; timeoutMs?: number } = {},
   ): Promise<T> => {
     const url = `${base}${path}${query ? `?${new URLSearchParams(query)}` : ""}`;
     const res = await fetch(url, {
@@ -272,7 +320,7 @@ export function createGoogleCalendarApi(config: Config) {
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (res.status === 204) return undefined as T;
     const text = await res.text();
@@ -352,6 +400,46 @@ export function createGoogleCalendarApi(config: Config) {
       sendUpdates: SendUpdates,
     ) {
       await call(token, "DELETE", eventPath(calendarId, eventId), { query: { sendUpdates } });
+    },
+
+    /** Takes an event to another of the person's calendars, call and guests included. */
+    async moveEvent(token: string, calendarId: string, eventId: string, destination: string) {
+      return call<EventResult>(token, "POST", `${eventPath(calendarId, eventId)}/move`, {
+        query: { destination, sendUpdates: "none" },
+      });
+    },
+
+    /** What takes time in the person's main calendar between two moments. */
+    async listBusy(token: string, from: Date, to: Date): Promise<GoogleBusyEvent[]> {
+      const busy: GoogleBusyEvent[] = [];
+      let pageToken: string | undefined;
+      for (let page = 0; page < BUSY_MAX_PAGES; page++) {
+        const result = await call<{ items?: ListedEvent[]; nextPageToken?: string }>(
+          token,
+          "GET",
+          `${calendarPath(PRIMARY_CALENDAR)}/events`,
+          {
+            timeoutMs: BUSY_TIMEOUT_MS,
+            query: {
+              timeMin: from.toISOString(),
+              timeMax: to.toISOString(),
+              // Each occurrence of what repeats, on its own.
+              singleEvents: "true",
+              maxResults: String(BUSY_PAGE_SIZE),
+              // Only what tells whether it takes time: no titles, descriptions or guests' names.
+              fields:
+                "nextPageToken,items(id,status,transparency,eventType,start,end,attendees(self,responseStatus))",
+              ...(pageToken ? { pageToken } : {}),
+            },
+          },
+        );
+        for (const event of result.items ?? []) {
+          if (takesTime(event)) busy.push({ id: event.id, start: event.start, end: event.end });
+        }
+        pageToken = result.nextPageToken;
+        if (!pageToken) break;
+      }
+      return busy;
     },
   };
 }

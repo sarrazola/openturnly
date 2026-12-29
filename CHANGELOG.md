@@ -6,6 +6,11 @@ All notable changes to OpenTurnly are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-28
+
+Appointments reach each person's Google Calendar, services can happen on Google Meet, and a
+business decides who gets each booking. Migrations 0038 to 0040 run on start.
+
 ### Added
 
 - **Google Calendar**: each person connects their own Google account in **My account**, and
@@ -35,6 +40,19 @@ All notable changes to OpenTurnly are documented here. The format follows
 - MCP: services say whether they're online, `create_service` and `update_service` take
   `online`, `margin_before_minutes`, `margin_after_minutes` and `on_booking_page`, and
   appointments carry their `meeting_link` and `booking_link`.
+- **Who gets the appointment**, on each service done by two or more professionals, when a
+  booking doesn't choose one. **Balanced** gives it to whoever has the fewest appointments for
+  that service (the last 30 days and the upcoming ones) and, between equals, to whoever has gone
+  longest without one. **By priority** follows an ordered list and moves on when someone is busy.
+- **Linked account**: an owner or admin can be linked to a professional, keeping their access
+  while taking appointments with their own Google Calendar. The agenda's filter then has
+  **My calendar**.
+- **Block time** in the agenda: hours of a day nobody can book, with an optional reason, for a
+  professional or the whole business. Professionals block their own.
+- **Main Google calendar**: with `GOOGLE_CALENDAR_ACCESS=primary`, appointments go to each
+  person's main calendar, and the hours they have taken there aren't offered. Off by default:
+  it asks for `calendar.events.owned`, which Google verifies. People already connected are
+  asked to connect again.
 
 ## [1.5.1] - 2026-11-09
 
@@ -380,7 +398,9 @@ The first public release, under the MIT license.
   own pages, and "My account" waits 15 minutes after 5 wrong current passwords. See
   [SECURITY.md](SECURITY.md) for everything that's built in.
 
-[Unreleased]: https://github.com/sarrazola/openturnly/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/sarrazola/openturnly/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/sarrazola/openturnly/compare/v1.5.1...v1.6.0
+[1.5.1]: https://github.com/sarrazola/openturnly/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/sarrazola/openturnly/compare/v1.4.2...v1.5.0
 [1.4.2]: https://github.com/sarrazola/openturnly/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/sarrazola/openturnly/compare/v1.4.0...v1.4.1

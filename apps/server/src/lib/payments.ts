@@ -277,7 +277,7 @@ export function createPayments({
       appointment.resourceId,
       date,
       date,
-      appointment.id,
+      { ignoreAppointmentId: appointment.id },
     );
     const durationMin = (appointment.endsAt.getTime() - appointment.startsAt.getTime()) / 60_000;
     // The customer booked in time: only whether it's still free counts, not the notice.

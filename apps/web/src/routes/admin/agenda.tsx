@@ -20,6 +20,7 @@ import {
   ChevronRight,
   Circle,
   Contact,
+  Lock,
   Mail,
   Phone,
   Plus,
@@ -50,7 +51,7 @@ import {
   Select,
   Spinner,
 } from "../../components/ui.tsx";
-import type { Appointment, WeeklyRange } from "../../lib/api.ts";
+import type { Appointment, TimeBlock, WeeklyRange } from "../../lib/api.ts";
 import { useProtection } from "../../lib/businesses.ts";
 import {
   useAppointmentSlots,
@@ -62,6 +63,7 @@ import {
   useProfessionals,
   useRescheduleAppointment,
   useServices,
+  useTimeBlocks,
 } from "../../lib/catalog.ts";
 import { cn } from "../../lib/cn.ts";
 import { errorMessage } from "../../lib/forms.ts";
@@ -71,6 +73,7 @@ import { publicUrl, useBusinessContext } from "./business.tsx";
 import { CheckoutModal, DepositModal } from "./checkout.tsx";
 import { NewAppointmentForm } from "./new-appointment.tsx";
 import { SaleDetails } from "./sales.tsx";
+import { TimeBlockDetails, TimeBlockForm } from "./time-block.tsx";
 
 /** One per professional on the calendar, starting with OpenTurnly's petrol. */
 const COLORS = ["#0f766e", "#0284c7", "#d97706", "#db2777", "#65a30d", "#7c3aed", "#475569"];
@@ -100,8 +103,13 @@ export function AgendaPage() {
   const [resourceFilter, setResourceFilter] = useState("");
   const [locationFilter, setLocationFilter] = useState("");
   const [selected, setSelected] = useState<Appointment | null>(null);
+  const [blocking, setBlocking] = useState(false);
+  const [openBlock, setOpenBlock] = useState<TimeBlock | null>(null);
+  // The professional an owner or admin is, when they take appointments too.
+  const ownId = isProfessional ? null : business.access.resourceId;
 
   const appointments = useAppointments(business.id, range);
+  const blocks = useTimeBlocks(business.id, range);
   const professionals = useProfessionals(business.id);
   const services = useServices(business.id);
   const locations = useLocations(business.id);
@@ -153,13 +161,30 @@ export function AgendaPage() {
       };
     });
 
+  // Blocked hours, greyed: a professional's, or everyone's.
+  const blocked: EventInput[] = (blocks.data ?? [])
+    .filter(
+      (block) =>
+        !resourceFilter || block.resourceId === null || block.resourceId === resourceFilter,
+    )
+    .map((block) => ({
+      id: `block-${block.id}`,
+      title: block.reason ?? t("agenda.block.blocked"),
+      start: toWallClock(block.startsAt),
+      end: toWallClock(block.endsAt),
+      backgroundColor: "var(--color-zinc-100)",
+      borderColor: "var(--color-zinc-400)",
+      textColor: "var(--color-zinc-700)",
+      extendedProps: { block },
+    }));
+
   // The opening hours of the locations shown, shaded on the calendar.
   const openRanges = Object.values(hours ?? {}).flatMap((at) => at.business);
   const allRanges = Object.values(hours ?? {}).flatMap((at) => [
     ...at.business,
     ...Object.values(at.professionals).flat(),
   ]);
-  const { slotMinTime, slotMaxTime } = visibleHours(allRanges, events);
+  const { slotMinTime, slotMaxTime } = visibleHours(allRanges, [...events, ...blocked]);
 
   const onDatesSet = (info: DatesSetArg) => {
     setTitle(info.view.title);
@@ -209,6 +234,14 @@ export function AgendaPage() {
               {t("nav.bookingPage")}
               <ArrowUpRight className="size-4" aria-hidden />
             </a>
+            <Button
+              variant="secondary"
+              onClick={() => setBlocking(true)}
+              disabled={isProfessional && !business.access.resourceId}
+            >
+              <Lock className="size-4" aria-hidden />
+              {t("agenda.block.action")}
+            </Button>
             <Button
               data-tour="agenda-new"
               onClick={() => setCreating(true)}
@@ -319,11 +352,14 @@ export function AgendaPage() {
                 className="w-56 [&_select]:h-8 [&_select]:text-[13px]"
               >
                 <option value="">{t("agenda.allProfessionals")}</option>
-                {professionals.data?.map((professional) => (
-                  <option key={professional.id} value={professional.id}>
-                    {professional.name}
-                  </option>
-                ))}
+                {ownId && <option value={ownId}>{t("agenda.mine")}</option>}
+                {professionals.data
+                  ?.filter((professional) => professional.id !== ownId)
+                  .map((professional) => (
+                    <option key={professional.id} value={professional.id}>
+                      {professional.name}
+                    </option>
+                  ))}
               </Select>
             )}
             <div
@@ -396,12 +432,14 @@ export function AgendaPage() {
                 }))}
                 eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
                 slotLabelFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
-                events={events}
+                events={[...events, ...blocked]}
                 eventContent={(info: EventContentArg) => <EventCard info={info} />}
                 datesSet={onDatesSet}
-                eventClick={(info: EventClickArg) =>
-                  setSelected(info.event.extendedProps.appointment as Appointment)
-                }
+                eventClick={(info: EventClickArg) => {
+                  const { appointment, block } = info.event.extendedProps;
+                  if (block) setOpenBlock(block as TimeBlock);
+                  else setSelected(appointment as Appointment);
+                }}
               />
             </div>
           </>
@@ -409,6 +447,10 @@ export function AgendaPage() {
       </Card>
 
       {selected && <AppointmentDetails appointment={selected} onClose={() => setSelected(null)} />}
+      {openBlock && <TimeBlockDetails block={openBlock} onClose={() => setOpenBlock(null)} />}
+      {blocking && (
+        <TimeBlockForm resourceId={resourceFilter || null} onClose={() => setBlocking(false)} />
+      )}
       {creating && (
         <NewAppointmentForm
           locationId={locationFilter || null}
@@ -420,8 +462,22 @@ export function AgendaPage() {
 }
 
 function EventCard({ info }: { info: EventContentArg }) {
-  const appointment = info.event.extendedProps.appointment as Appointment;
+  const block = info.event.extendedProps.block as TimeBlock | undefined;
   const start = info.timeText.split(/\s*[-–]\s*/)[0];
+  if (block) {
+    return (
+      <div className="flex h-full min-w-0 items-start gap-1.5 overflow-hidden px-2 py-1 text-[11px] leading-snug text-zinc-600">
+        <Lock className="mt-0.5 size-3 shrink-0" aria-hidden />
+        <span className="min-w-0">
+          <span className="block truncate font-medium text-zinc-700">{info.event.title}</span>
+          {info.view.type !== "dayGridMonth" && block.resourceName && (
+            <span className="block truncate text-zinc-500">{block.resourceName}</span>
+          )}
+        </span>
+      </div>
+    );
+  }
+  const appointment = info.event.extendedProps.appointment as Appointment;
   // A no-show: the name struck through, so the calendar still shows what happened.
   const noShow = appointment.status === "no_show" && "text-zinc-500 line-through";
   if (info.view.type === "dayGridMonth") {

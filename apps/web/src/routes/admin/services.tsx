@@ -1,15 +1,17 @@
 import {
   formatPrice,
   fromMinorUnits,
+  SERVICE_ASSIGNMENTS,
   SERVICE_MODES,
   SERVICE_PAYMENT_MODES,
+  type ServiceAssignment,
   type ServiceMode,
   type ServicePaymentMode,
   servicePaymentProblem,
   serviceSchema,
   toMinorUnits,
 } from "@openturnly/core";
-import { Pencil, Plus, Scissors } from "lucide-react";
+import { ChevronDown, ChevronUp, Pencil, Plus, Scissors } from "lucide-react";
 import { type FormEvent, type InputHTMLAttributes, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Checklist } from "../../components/checklist.tsx";
@@ -27,9 +29,14 @@ import {
   Spinner,
   Textarea,
 } from "../../components/ui.tsx";
-import type { Service } from "../../lib/api.ts";
+import type { Professional, Service } from "../../lib/api.ts";
 import { useCalendar } from "../../lib/calendar.ts";
-import { useLocations, useServiceMutations, useServices } from "../../lib/catalog.ts";
+import {
+  useLocations,
+  useProfessionals,
+  useServiceMutations,
+  useServices,
+} from "../../lib/catalog.ts";
 import { currencySymbol, formatDuration } from "../../lib/format.ts";
 import { errorMessage, type FieldErrors, fieldMessage, validate } from "../../lib/forms.ts";
 import { usePayments } from "../../lib/payments.ts";
@@ -213,6 +220,19 @@ function ServiceForm({ service, onClose }: { service: Service | null; onClose: (
   const [bufferBeforeMin, setBufferBefore] = useState(service?.bufferBeforeMin ?? 0);
   const [bufferAfterMin, setBufferAfter] = useState(service?.bufferAfterMin ?? 0);
   const [listed, setListed] = useState(service?.listed ?? true);
+  const [assignment, setAssignment] = useState<ServiceAssignment>(
+    service?.assignment ?? "balanced",
+  );
+  const [assignmentOrder, setAssignmentOrder] = useState(service?.assignmentOrder ?? []);
+  // Who does it: a new service starts with everyone. With one person there's nobody to pick.
+  const doing = (useProfessionals(business.id).data ?? []).filter(
+    (professional) => !service || professional.serviceIds.includes(service.id),
+  );
+  // Anyone not in the saved order goes after it, as the server does.
+  const inOrder = [
+    ...assignmentOrder.flatMap((id) => doing.find((professional) => professional.id === id) ?? []),
+    ...doing.filter((professional) => !assignmentOrder.includes(professional.id)),
+  ];
   // Online services need calendars that can make the call: offered where the install has them.
   const canMeet = useCalendar().data?.available === true || service?.mode === "online";
   const payments = usePayments(business.id);
@@ -250,6 +270,11 @@ function ServiceForm({ service, onClose }: { service: Service | null; onClose: (
       bufferBeforeMin,
       bufferAfterMin,
       listed,
+      assignment,
+      assignmentOrder:
+        assignment === "priority" && doing.length > 1
+          ? inOrder.map((professional) => professional.id)
+          : assignmentOrder,
       active,
       ...(locations.length > 1 ? { locationIds } : {}),
     };
@@ -439,6 +464,34 @@ function ServiceForm({ service, onClose }: { service: Service | null; onClose: (
             )}
           </Field>
         </div>
+        {doing.length > 1 && (
+          <div className="space-y-3">
+            <Field
+              label={t("services.assignmentLabel")}
+              hint={t(`services.assignmentHints.${assignment}`)}
+            >
+              {(props) => (
+                <Select
+                  {...props}
+                  value={assignment}
+                  onChange={(event) => setAssignment(event.target.value as ServiceAssignment)}
+                >
+                  {SERVICE_ASSIGNMENTS.map((option) => (
+                    <option key={option} value={option}>
+                      {t(`services.assignments.${option}`)}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+            {assignment === "priority" && (
+              <PriorityList
+                team={inOrder}
+                onChange={(team) => setAssignmentOrder(team.map((item) => item.id))}
+              />
+            )}
+          </div>
+        )}
         {locations.length > 1 && (
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium text-zinc-800">
@@ -513,5 +566,52 @@ function ServiceForm({ service, onClose }: { service: Service | null; onClose: (
         </div>
       </form>
     </Modal>
+  );
+}
+
+/** The professionals who do a service, first choice first, moved up and down with arrows. */
+function PriorityList({
+  team,
+  onChange,
+}: {
+  team: Professional[];
+  onChange: (team: Professional[]) => void;
+}) {
+  const { t } = useTranslation();
+  const move = (from: number, to: number) => {
+    const next = [...team];
+    next.splice(to, 0, ...next.splice(from, 1));
+    onChange(next);
+  };
+  return (
+    <ol
+      aria-label={t("services.priorityOrder")}
+      className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 bg-white"
+    >
+      {team.map((professional, index) => (
+        <li key={professional.id} className="flex items-center gap-3 py-1.5 pr-1.5 pl-3">
+          <span className="w-4 text-[13px] text-zinc-400 tabular-nums">{index + 1}</span>
+          <span className="min-w-0 flex-1 truncate text-sm text-zinc-800">{professional.name}</span>
+          <Button
+            variant="ghost"
+            size="icon"
+            disabled={index === 0}
+            aria-label={t("services.moveUp", { name: professional.name })}
+            onClick={() => move(index, index - 1)}
+          >
+            <ChevronUp className="size-4" aria-hidden />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            disabled={index === team.length - 1}
+            aria-label={t("services.moveDown", { name: professional.name })}
+            onClick={() => move(index, index + 1)}
+          >
+            <ChevronDown className="size-4" aria-hidden />
+          </Button>
+        </li>
+      ))}
+    </ol>
   );
 }

@@ -16,6 +16,7 @@ afterEach(() => {
 });
 
 const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.app.created";
+const PRIMARY_SCOPE = "https://www.googleapis.com/auth/calendar.events.owned";
 
 type FakeEvent = {
   id: string;
@@ -23,9 +24,13 @@ type FakeEvent = {
   summary: string;
   description: string;
   location: string;
-  start: { dateTime: string };
-  attendees?: { email: string }[];
+  start: { dateTime?: string; date?: string };
+  end: { dateTime?: string; date?: string };
+  attendees?: { email?: string; self?: boolean; responseStatus?: string }[];
   hangoutLink?: string;
+  status?: string;
+  transparency?: string;
+  eventType?: string;
 };
 
 /** Stands in for Google: tokens, calendars and events, with switches to make it fail. */
@@ -39,6 +44,9 @@ async function fakeGoogle() {
       string
     >,
     grantCalendar: true,
+    scope: CALENDAR_SCOPE,
+    failMoves: false,
+    failReads: false,
     expiresIn: 3600,
     revoked: false,
     failEvents: false,
@@ -81,7 +89,7 @@ async function fakeGoogle() {
           refresh_token: `rt-${email}`,
           expires_in: state.expiresIn,
           scope: ["openid", "https://www.googleapis.com/auth/userinfo.email"]
-            .concat(state.grantCalendar ? [CALENDAR_SCOPE] : [])
+            .concat(state.grantCalendar ? [state.scope] : [])
             .join(" "),
           id_token: idToken,
         });
@@ -110,10 +118,18 @@ async function fakeGoogle() {
         calendars.set(id, { ...calendars.get(id), ...json });
         return reply(200, { id, ...calendars.get(id) });
       }
+      const moveMatch = /^\/calendar\/v3\/calendars\/([^/]+)\/events\/([^/]+)\/move$/.exec(path);
+      if (moveMatch) {
+        const event = events.get(decodeURIComponent(moveMatch[2] ?? ""));
+        if (!event) return reply(404, {});
+        if (state.failMoves) return reply(403, { error: { message: "cannot move" } });
+        event.calendarId = url.searchParams.get("destination") ?? "";
+        return reply(200, event);
+      }
       const eventsMatch = /^\/calendar\/v3\/calendars\/([^/]+)\/events(?:\/([^/]+))?$/.exec(path);
       if (eventsMatch) {
         const calendarId = decodeURIComponent(eventsMatch[1] ?? "");
-        if (!calendars.has(calendarId)) {
+        if (calendarId !== "primary" && !calendars.has(calendarId)) {
           return reply(404, { error: { errors: [{ reason: "notFound" }] } });
         }
         if (state.failEvents) return reply(503, { error: { message: "backend error" } });
@@ -121,6 +137,12 @@ async function fakeGoogle() {
           url.searchParams.get("conferenceDataVersion") === "1" &&
           json.conferenceData?.createRequest;
         const eventId = eventsMatch[2] ? decodeURIComponent(eventsMatch[2]) : null;
+        if (!eventId && req.method === "GET") {
+          if (state.failReads) return reply(503, { error: { message: "backend error" } });
+          return reply(200, {
+            items: [...events.values()].filter((event) => event.calendarId === calendarId),
+          });
+        }
         if (!eventId && req.method === "POST") {
           const id = `evt-${++counter}`;
           const event: FakeEvent = {
@@ -167,7 +189,9 @@ async function connect(client: TestClient, code: string, returnTo = "/admin/acco
   expect(start.status).toBe(302);
   const consent = new URL(start.headers.get("location") ?? "");
   expect(consent.origin).toBe("https://accounts.google.com");
-  expect(consent.searchParams.get("scope")).toContain(CALENDAR_SCOPE);
+  expect(consent.searchParams.get("scope")).toMatch(
+    new RegExp(`^openid email (${CALENDAR_SCOPE}|${PRIMARY_SCOPE})$`),
+  );
   expect(consent.searchParams.get("redirect_uri")).toBe(
     "http://localhost:3000/api/integrations/google/callback",
   );
@@ -180,14 +204,22 @@ async function connect(client: TestClient, code: string, returnTo = "/admin/acco
   return { location: back.headers.get("location") ?? "", state };
 }
 
-async function shop() {
+async function shop(access: "separate" | "primary" = "separate") {
   const google = await fakeGoogle();
+  const settings = {
+    clientId: "client-id.apps.googleusercontent.com",
+    clientSecret: "client-secret",
+    redirectUrl: "http://localhost:3000/api/integrations/google/callback",
+    calendarAccess: access,
+  };
+  /** What the install asks for from now on. */
+  const askFor = (next: "separate" | "primary") => {
+    settings.calendarAccess = next;
+    google.state.scope = next === "primary" ? PRIMARY_SCOPE : CALENDAR_SCOPE;
+  };
+  askFor(access);
   const app = await createTestApp({
-    google: {
-      clientId: "client-id.apps.googleusercontent.com",
-      clientSecret: "client-secret",
-      redirectUrl: "http://localhost:3000/api/integrations/google/callback",
-    },
+    google: settings,
     googleUrl: google.url,
   });
   const owner = await setUpOwner(app);
@@ -211,7 +243,7 @@ async function shop() {
         email: "ana@example.com",
       },
     });
-  return { app, google, owner, business, base, service, date, book };
+  return { app, google, askFor, owner, business, base, service, date, book };
 }
 
 async function signIn(app: TestApp, email: string, password: string) {
@@ -474,5 +506,297 @@ describe("online services without a host", () => {
     expect(copy?.hangoutLink).toBeUndefined();
     expect(copy?.attendees).toBeUndefined();
     expect(copy?.description).not.toContain("Videollamada");
+  });
+});
+
+/** An event of the person's own in their main calendar, in Bogotá's time. */
+function ownEvent(
+  google: Awaited<ReturnType<typeof fakeGoogle>>,
+  id: string,
+  date: string,
+  hours: [string, string] | null,
+  extra: Partial<FakeEvent> = {},
+) {
+  google.events.set(id, {
+    id,
+    calendarId: "primary",
+    summary: "Personal",
+    description: "",
+    location: "",
+    start: hours ? { dateTime: `${date}T${hours[0]}:00-05:00` } : { date },
+    end: hours ? { dateTime: `${date}T${hours[1]}:00-05:00` } : { date: addDays(date, 1) },
+    ...extra,
+  });
+}
+
+/** An owner who takes online appointments in their main calendar, next to a colleague. */
+async function mainCalendarShop(access: "separate" | "primary" = "primary") {
+  const place = await shop(access);
+  const { app, owner, base } = place;
+  const online = (
+    await owner.post(`${base}/services`, {
+      name: "Reunión",
+      durationMin: 60,
+      priceAmount: 0,
+      mode: "online",
+    })
+  ).body.service;
+  const me = (await owner.get("/api/me")).body.user;
+  const pablo = (
+    await owner.post(`${base}/professionals`, {
+      name: "Pablo",
+      serviceIds: [online.id],
+      linkedUserId: me.id,
+    })
+  ).body.professional;
+  const juan = (
+    await owner.post(`${base}/professionals`, { name: "Juan", serviceIds: [online.id] })
+  ).body.professional;
+  await owner.post(`${base}/members`, {
+    name: "Juan",
+    email: "juan@example.com",
+    password: "juan-password-1",
+    role: "professional",
+    resourceId: juan.id,
+  });
+  const juanClient = await signIn(app, "juan@example.com", "juan-password-1");
+  const free = async (resourceId: string) =>
+    ((
+      await app
+        .client()
+        .get(
+          `/api/public/businesses/fte-barber/availability?serviceId=${online.id}&resourceId=${resourceId}&from=${place.date}&to=${place.date}`,
+        )
+    ).body.days[place.date] ?? []) as string[];
+  return { ...place, online, pablo, juan, juanClient, free };
+}
+
+describe("the main calendar", () => {
+  it("copies an owner's own appointments there, with the call and the guest", async () => {
+    const { owner, google, base, date, online, pablo, juan, juanClient, book } =
+      await mainCalendarShop();
+    await connect(owner, "code-owner");
+    await connect(juanClient, "code-juan");
+    const view = (await owner.get("/api/me/calendar")).body;
+    expect(view).toMatchObject({ access: "primary", connection: { access: "primary" } });
+    expect(view.businesses[0]).toMatchObject({
+      enabled: true,
+      resourceIds: [],
+      ownResourceId: pablo.id,
+      blocksTimes: true,
+    });
+
+    const mine = (await book(online.id, "09:00", pablo.id)).body.appointment;
+    expect(mine.meetingUrl).toContain("https://meet.google.com/");
+    expect(google.calendars.size).toBe(0);
+    expect([...google.events.values()]).toEqual([
+      expect.objectContaining({
+        calendarId: "primary",
+        summary: "Ana Pérez · Reunión",
+        description: expect.stringContaining("Negocio: FTE Barber Studio"),
+        attendees: [expect.objectContaining({ email: "ana@example.com" })],
+      }),
+    ]);
+
+    // Juan's go to Juan's only.
+    await book(online.id, "11:00", juan.id);
+    expect(google.events.size).toBe(2);
+
+    // It follows a move and a cancellation.
+    const [event] = [...google.events.values()];
+    const moved = await owner.patch(`${base}/appointments/${mine.id}`, {
+      serviceId: online.id,
+      resourceId: pablo.id,
+      date,
+      time: "10:00",
+    });
+    expect(event?.start.dateTime).toBe(moved.body.appointment.startsAt);
+    await owner.post(`${base}/appointments/${mine.id}/cancel`);
+    expect(google.events.has(event?.id ?? "")).toBe(false);
+  });
+
+  it("doesn't offer or book the hours its owner has taken", async () => {
+    const { owner, google, date, online, pablo, free, book } = await mainCalendarShop();
+    await connect(owner, "code-owner");
+    expect(await free(pablo.id)).toContain("10:00");
+    ownEvent(google, "dentist", date, ["10:00", "11:00"]);
+
+    // Read a moment ago: the page still shows it, but it can't be booked.
+    expect((await book(online.id, "10:00", pablo.id)).status).toBe(409);
+    expect(await free(pablo.id)).toEqual(["09:00", "11:00", "11:30", "12:00"]);
+
+    // What doesn't take time doesn't count.
+    google.events.clear();
+    ownEvent(google, "free", date, ["09:00", "13:00"], { transparency: "transparent" });
+    ownEvent(google, "off", date, ["09:00", "13:00"], { status: "cancelled" });
+    ownEvent(google, "office", date, null, { eventType: "workingLocation" });
+    ownEvent(google, "no", date, ["09:00", "13:00"], {
+      attendees: [{ self: true, responseStatus: "declined" }],
+    });
+    expect((await book(online.id, "09:00", pablo.id)).status).toBe(201);
+  });
+
+  it("an all-day event closes the day, unless its owner doesn't want theirs counted", async () => {
+    const { owner, google, business, date, pablo, free } = await mainCalendarShop();
+    ownEvent(google, "trip", date, null);
+    await connect(owner, "code-owner");
+    expect(await free(pablo.id)).toEqual([]);
+
+    const off = await owner.patch("/api/me/calendar", {
+      businessId: business.id,
+      enabled: true,
+      blocksTimes: false,
+    });
+    expect(off.body.businesses[0]).toMatchObject({ blocksTimes: false, resourceIds: [] });
+    expect(await free(pablo.id)).toContain("09:00");
+  });
+
+  it("its own copies don't block a move, and Google being down doesn't stop bookings", async () => {
+    const { owner, google, base, date, online, pablo, book } = await mainCalendarShop();
+    await connect(owner, "code-owner");
+    const booked = (await book(online.id, "09:00", pablo.id)).body.appointment;
+    const moved = await owner.patch(`${base}/appointments/${booked.id}`, {
+      serviceId: online.id,
+      resourceId: pablo.id,
+      date,
+      time: "09:30",
+    });
+    expect(moved.status).toBe(200);
+
+    google.state.failReads = true;
+    const other = await owner.post(`${base}/appointments`, {
+      serviceId: online.id,
+      resourceId: pablo.id,
+      date,
+      time: "11:00",
+      customer: { firstName: "Luz", lastName: "Mar", phone: "+57 300 765 4321", email: "" },
+    });
+    expect(other.status).toBe(201);
+  });
+
+  it("what someone has in another business takes their time in this one", async () => {
+    const { owner, google, date, pablo, free } = await mainCalendarShop();
+    const second = (
+      await owner.post("/api/businesses", {
+        name: "Otro",
+        slug: "otro-negocio",
+        timezone: "America/Bogota",
+        currency: "COP",
+        locale: "es",
+      })
+    ).body.business;
+    const base = `/api/businesses/${second.id}`;
+    const service = (
+      await owner.post(`${base}/services`, { name: "Asesoría", durationMin: 60, priceAmount: 0 })
+    ).body.service;
+    const me = (await owner.get("/api/me")).body.user;
+    const mine = (
+      await owner.post(`${base}/professionals`, {
+        name: "Pablo",
+        serviceIds: [service.id],
+        linkedUserId: me.id,
+      })
+    ).body.professional;
+    const helper = (
+      await owner.post(`${base}/professionals`, { name: "Luis", serviceIds: [service.id] })
+    ).body.professional;
+    await connect(owner, "code-owner");
+    // They follow the other business's whole team, which isn't their own time.
+    await owner.patch("/api/me/calendar", {
+      businessId: second.id,
+      enabled: true,
+      resourceIds: null,
+    });
+    const at = (time: string, resourceId: string, phone: string) =>
+      owner.post(`${base}/appointments`, {
+        serviceId: service.id,
+        resourceId,
+        date,
+        time,
+        customer: { firstName: "Luz", lastName: "Mar", phone, email: "" },
+      });
+    expect((await at("09:00", mine.id, "+57 300 765 4321")).status).toBe(201);
+    expect((await at("11:00", helper.id, "+57 300 765 4322")).status).toBe(201);
+    expect(google.events.size).toBe(2);
+    expect(await free(pablo.id)).toEqual(["10:00", "10:30", "11:00", "11:30", "12:00"]);
+  });
+
+  it("moves what's to come when someone with separate calendars connects again", async () => {
+    const { owner, google, askFor, online, pablo, book } = await mainCalendarShop("separate");
+    await connect(owner, "code-owner");
+    const booked = (await book(online.id, "09:00", pablo.id)).body.appointment;
+    const [event] = [...google.events.values()];
+    expect(event?.calendarId).toContain("group.calendar");
+
+    askFor("primary");
+    expect((await owner.get("/api/me/calendar")).body).toMatchObject({
+      access: "primary",
+      connection: { access: "separate" },
+    });
+    await connect(owner, "code-owner");
+    // The same event, with the same call and guest; the old calendar isn't deleted.
+    expect(google.events.size).toBe(1);
+    expect(google.events.get(event?.id ?? "")).toMatchObject({
+      calendarId: "primary",
+      hangoutLink: booked.meetingUrl,
+    });
+    expect(google.calendars.size).toBe(1);
+  });
+
+  it("writes them again when Google doesn't let them move", async () => {
+    const { owner, google, base, askFor, date, online, pablo, book } =
+      await mainCalendarShop("separate");
+    await connect(owner, "code-owner");
+    const booked = (await book(online.id, "09:00", pablo.id)).body.appointment;
+    askFor("primary");
+    google.state.failMoves = true;
+    await connect(owner, "code-owner");
+    const events = [...google.events.values()];
+    expect(events).toEqual([expect.objectContaining({ calendarId: "primary" })]);
+    expect(events[0]?.hangoutLink).not.toBe(booked.meetingUrl);
+    const { appointments } = (
+      await owner.get(
+        `${base}/appointments?from=${date}T00:00:00Z&to=${addDays(date, 1)}T00:00:00Z`,
+      )
+    ).body;
+    expect(appointments[0].meetingUrl).toBe(events[0]?.hangoutLink);
+  });
+
+  it("disconnecting takes out what's to come and leaves the person's own events", async () => {
+    const { owner, google, date, online, pablo, book } = await mainCalendarShop();
+    await connect(owner, "code-owner");
+    ownEvent(google, "dentist", date, ["12:00", "13:00"]);
+    await book(online.id, "09:00", pablo.id);
+    expect(google.events.size).toBe(2);
+    expect((await owner.delete("/api/me/calendar")).status).toBe(200);
+    expect([...google.events.keys()]).toEqual(["dentist"]);
+  });
+
+  it("copies blocked time to whoever's it is, and takes it out with the block", async () => {
+    const { owner, google, base, date, pablo, juan, free } = await mainCalendarShop();
+    await connect(owner, "code-owner");
+    await owner.post(`${base}/time-blocks`, {
+      resourceId: juan.id,
+      date,
+      start: "09:00",
+      end: "10:00",
+    });
+    expect(google.events.size).toBe(0);
+    const { block } = (
+      await owner.post(`${base}/time-blocks`, {
+        resourceId: pablo.id,
+        date,
+        start: "09:00",
+        end: "11:00",
+        reason: "Médico",
+      })
+    ).body;
+    expect([...google.events.values()]).toEqual([
+      expect.objectContaining({ calendarId: "primary", summary: "Médico" }),
+    ]);
+    expect(await free(pablo.id)).toEqual(["11:00", "11:30", "12:00"]);
+    expect((await owner.delete(`${base}/time-blocks/${block.id}`)).status).toBe(204);
+    expect(google.events.size).toBe(0);
+    expect(await free(pablo.id)).toContain("09:00");
   });
 });

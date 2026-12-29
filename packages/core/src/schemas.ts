@@ -5,7 +5,7 @@ import { SERVICE_PAYMENT_MODES } from "./payments.ts";
 import { normalizePhone } from "./phone.ts";
 import { checkSlug } from "./slug.ts";
 import { SMS_TEMPLATE_NAMES } from "./sms.ts";
-import { addDays, isDateString, isTimeString } from "./time.ts";
+import { addDays, isDateString, isTimeString, parseTime } from "./time.ts";
 
 export const LOCALES = ["es", "en"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -374,6 +374,14 @@ export type BusinessUpdateInput = z.infer<typeof businessUpdateSchema>;
 export const SERVICE_MODES = ["in_person", "online"] as const;
 export type ServiceMode = (typeof SERVICE_MODES)[number];
 
+/**
+ * Who gets an appointment booked with "anyone", when several professionals are free:
+ * "balanced" shares them out evenly; "priority" goes down the service's own list and gives
+ * it to the first one free.
+ */
+export const SERVICE_ASSIGNMENTS = ["balanced", "priority"] as const;
+export type ServiceAssignment = (typeof SERVICE_ASSIGNMENTS)[number];
+
 export const serviceSchema = z.object({
   name: z.string().trim().min(1).max(120),
   description: optionalText(1000),
@@ -391,6 +399,9 @@ export const serviceSchema = z.object({
   /** Minutes the professional keeps free before and after it. */
   bufferBeforeMin: margin,
   bufferAfterMin: margin,
+  assignment: z.enum(SERVICE_ASSIGNMENTS).optional(),
+  /** With `assignment` "priority": the professionals, first choice first. */
+  assignmentOrder: z.array(z.string().min(1)).max(500).optional(),
   /** On the main booking page; otherwise only through the booking links that offer it. */
   listed: z.boolean().optional(),
   active: z.boolean().default(true),
@@ -410,6 +421,12 @@ export const professionalSchema = z.object({
   productCommission: z.number().min(0).max(100).default(0),
   /** Most appointments a day on the booking page; null: the business's limit. */
   maxDailyAppointments: dailyLimit,
+  /**
+   * The owner or admin who is this professional, so they take appointments without a second
+   * account; null: nobody. Left out: as it was. People with the "professional" role are
+   * linked from their access instead.
+   */
+  linkedUserId: z.string().min(1).nullable().optional(),
 });
 export type ProfessionalInput = z.infer<typeof professionalSchema>;
 
@@ -495,6 +512,22 @@ export const closureSchema = z
     path: ["endDate"],
   });
 export type ClosureInput = z.infer<typeof closureSchema>;
+
+/** Part of a day when nobody can book: one professional's time, or everyone's. */
+export const timeBlockSchema = z
+  .object({
+    /** Null blocks the whole business. */
+    resourceId: z.string().min(1).nullable(),
+    date: calendarDate,
+    start: z.string().refine(isTimeString, "invalid_time"),
+    end: z.string().refine(isTimeString, "invalid_time"),
+    reason: optionalText(120),
+  })
+  .refine((block) => parseTime(block.end) > parseTime(block.start), {
+    message: "end_before_start",
+    path: ["end"],
+  });
+export type TimeBlockInput = z.input<typeof timeBlockSchema>;
 
 // --- Public booking ---------------------------------------------------------
 
@@ -1407,6 +1440,8 @@ export const calendarTargetSchema = z.object({
   businessId: z.string().min(1),
   enabled: z.boolean(),
   resourceIds: z.array(z.string().min(1)).max(500).nullable().optional(),
+  /** Whether what's in their own calendar takes their time here too (main calendar only). */
+  blocksTimes: z.boolean().optional(),
 });
 export type CalendarTargetInput = z.input<typeof calendarTargetSchema>;
 

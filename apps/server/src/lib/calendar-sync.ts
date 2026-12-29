@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { formatPhone, formatPrice } from "@openturnly/core";
+import {
+  addDays,
+  formatPhone,
+  formatPrice,
+  type Interval,
+  zonedTimeToInstant,
+} from "@openturnly/core";
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, ne } from "drizzle-orm";
 import type { Config } from "../config.ts";
 import type { Db } from "../db/client.ts";
@@ -9,23 +15,31 @@ import {
   type Business,
   businesses,
   businessMembers,
+  type CalendarAccess,
+  type CalendarBlockEvent,
   type CalendarConnection,
   type CalendarEvent,
   type CalendarTarget,
   type Customer,
+  calendarBlockEvents,
   calendarConnections,
   calendarEvents,
   calendarTargets,
   customers,
   type Location,
   locations,
+  resources,
+  type TimeBlock,
+  timeBlocks,
   users,
 } from "../db/schema.ts";
 import {
   createGoogleCalendarApi,
+  type GoogleBusyEvent,
   GoogleError,
   type GoogleEventInput,
   type GrantedTokens,
+  PRIMARY_CALENDAR,
   refreshAccessToken,
   revokeToken,
 } from "./google-calendar.ts";
@@ -33,9 +47,14 @@ import { decryptSecret, encryptSecret } from "./secrets.ts";
 
 /**
  * Copies appointments into the calendars people connect. Each person connects their own
- * account; for every business they choose, a calendar named after the business is created in
- * it, and the appointments they should see go there: a professional's own, and for owners and
- * admins the professionals they pick. One way only: nothing is read back.
+ * account; for every business they choose, the appointments they should see go there: their
+ * own when they take appointments, and for owners and admins the professionals they pick.
+ *
+ * Where to depends on what they granted (`access`): a calendar named after the business, made
+ * in their account, or their main calendar. OpenTurnly is the source of truth either way: what
+ * someone changes in a copy isn't brought back. From the main calendar one thing is read, when
+ * it's busy, so nobody books a time its owner already has taken (`busyTimes`). Time they block
+ * here is copied there too.
  *
  * An online appointment gets its video call from the professional's copy, which also invites
  * the customer; its link is kept on the appointment for the messages and the booking page.
@@ -55,6 +74,15 @@ const SWEEP_LIMIT = 25;
 const INLINE_BACKFILL = 10;
 /** On connecting, appointments copied from this long ago on. */
 const BACKFILL_PAST_MS = 24 * 60 * 60_000;
+/** Copies written or removed at once when a whole calendar changes. */
+const PARALLEL = 5;
+/** Busy times are read again after this long; a booking always reads them again. */
+const BUSY_TTL_MS = 60_000;
+/** How old they can be to stand in when Google doesn't answer. */
+const BUSY_STALE_MS = 15 * 60_000;
+/** People and periods whose busy times are kept in memory at once. */
+const BUSY_CACHE_SIZE = 500;
+const DAY_MS = 24 * 60 * 60_000;
 /** Refreshed this long before Google's access token expires. */
 const TOKEN_MARGIN_MS = 2 * 60_000;
 
@@ -71,6 +99,8 @@ const TEXT = {
     price: "Precio",
     code: "Código de reserva",
     agenda: "Agenda",
+    business: "Negocio",
+    blocked: "Bloqueado",
   },
   en: {
     customer: "Customer",
@@ -84,6 +114,8 @@ const TEXT = {
     price: "Price",
     code: "Booking code",
     agenda: "Agenda",
+    business: "Business",
+    blocked: "Blocked",
   },
 } as const;
 
@@ -92,9 +124,12 @@ type Watcher = {
   target: CalendarTarget;
   connection: CalendarConnection;
   role: "owner" | "admin" | "professional" | null;
-  /** A professional's own profile. */
+  /** The professional they are, when they take appointments; owners and admins can too. */
   resourceId: string | null;
 };
+
+/** Time taken in people's own calendars, by professional (`null`: nobody in particular). */
+export type OutsideBusy = ReadonlyMap<string | null, readonly Interval[]>;
 
 type Context = {
   appointment: Appointment;
@@ -103,6 +138,27 @@ type Context = {
   location: Location | null;
   watchers: Watcher[];
 };
+
+/** A business someone can see, how they work in it and, if they do, as which professional. */
+type Place = {
+  businessId: string;
+  role: "owner" | "admin" | "professional";
+  resourceId: string | null;
+};
+
+type BlockContext = { block: TimeBlock; business: Business; watchers: Watcher[] };
+
+/** The person's calendar this business's copies are in; null when it isn't made yet. */
+function calendarOf({ connection, target }: Watcher) {
+  return connection.access === "primary" ? PRIMARY_CALENDAR : target.externalCalendarId;
+}
+
+/** A few at a time: enough to be quick, not enough for Google to push back. */
+async function inBatches<T>(items: readonly T[], run: (item: T) => Promise<unknown>) {
+  for (let start = 0; start < items.length; start += PARALLEL) {
+    await Promise.all(items.slice(start, start + PARALLEL).map(run));
+  }
+}
 
 export type CalendarSync = ReturnType<typeof createCalendarSync>;
 
@@ -142,16 +198,18 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       target: row.target,
       connection: row.connection,
       role: row.userRole === "owner" ? "owner" : (row.memberRole ?? null),
-      resourceId: row.userRole === "owner" ? null : (row.memberResourceId ?? null),
+      resourceId: row.memberResourceId ?? null,
     }));
   };
 
   const wants = (watcher: Watcher, appointment: Appointment) => {
     if (watcher.connection.status !== "connected" || !watcher.role) return false;
     if (!SHOWN_STATUSES.includes(appointment.status)) return false;
-    if (watcher.role === "professional") {
-      return appointment.resourceId !== null && appointment.resourceId === watcher.resourceId;
+    // Their own always; owners and admins, also the professionals they pick.
+    if (appointment.resourceId !== null && appointment.resourceId === watcher.resourceId) {
+      return true;
     }
+    if (watcher.role === "professional") return false;
     const chosen = watcher.target.resourceIds;
     return !chosen || (appointment.resourceId !== null && chosen.includes(appointment.resourceId));
   };
@@ -164,14 +222,27 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
     if (appointment.mode !== "online") return null;
     const able = watchers.filter((watcher) => wants(watcher, appointment));
     if (appointment.resourceId) {
-      return (
-        able.find(
-          (watcher) =>
-            watcher.role === "professional" && watcher.resourceId === appointment.resourceId,
-        ) ?? null
-      );
+      return able.find((watcher) => watcher.resourceId === appointment.resourceId) ?? null;
     }
     return able.find((watcher) => watcher.role === "owner" || watcher.role === "admin") ?? null;
+  };
+
+  /** A block goes to whoever's time it is; one for the whole business, to everyone. */
+  const wantsBlock = (watcher: Watcher, block: TimeBlock) =>
+    watcher.connection.status === "connected" &&
+    watcher.role !== null &&
+    block.removedAt === null &&
+    (block.resourceId === null || block.resourceId === watcher.resourceId);
+
+  // --- Busy times read a moment ago -------------------------------------------------------
+
+  const busyCache = new Map<string, { at: number; events: GoogleBusyEvent[] }>();
+
+  /** Something changed in someone's calendar: what was read from it isn't so any more. */
+  const forgetBusy = (connectionId: string) => {
+    for (const key of busyCache.keys()) {
+      if (key.startsWith(`${connectionId}|`)) busyCache.delete(key);
+    }
   };
 
   // --- Tokens ----------------------------------------------------------------------------
@@ -220,6 +291,7 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
 
   /** The business's calendar in the person's account, created or renamed as needed. */
   const ensureCalendar = async (watcher: Watcher, business: Business, token: string) => {
+    if (watcher.connection.access === "primary") return PRIMARY_CALENDAR;
     const { target } = watcher;
     if (target.externalCalendarId && target.calendarName === business.name) {
       return target.externalCalendarId;
@@ -264,6 +336,10 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       .update(calendarEvents)
       .set({ externalEventId: null, syncedHash: null, dueAt: new Date(), attempts: 0 })
       .where(eq(calendarEvents.targetId, target.id));
+    await db
+      .update(calendarBlockEvents)
+      .set({ externalEventId: null, dueAt: new Date(), attempts: 0 })
+      .where(eq(calendarBlockEvents.targetId, target.id));
     target.externalCalendarId = null;
     target.calendarName = null;
   };
@@ -279,7 +355,7 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
     const text = TEXT[business.locale === "en" ? "en" : "es"];
     const name = `${customer.firstName} ${customer.lastName}`.trim();
     const someoneElses =
-      watcher.role !== "professional" && appointment.resourceName
+      appointment.resourceName && appointment.resourceId !== watcher.resourceId
         ? ` (${appointment.resourceName})`
         : "";
     const place = [
@@ -302,6 +378,8 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
         ? `${text.location}: ${place}`
         : null;
     const lines = [
+      // In the main calendar, nothing else says which business it's from.
+      watcher.connection.access === "primary" ? `${text.business}: ${business.name}` : null,
       `${text.customer}: ${name}`,
       customer.phone ? `${text.phone}: ${formatPhone(customer.phone)}` : null,
       customer.email ? `${text.email}: ${customer.email}` : null,
@@ -379,19 +457,17 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
   };
 
   const removeCopy = async (row: CalendarEvent, watcher: Watcher | undefined) => {
-    if (
-      row.externalEventId &&
-      watcher?.connection.status === "connected" &&
-      watcher.target.externalCalendarId
-    ) {
+    const calendarId = watcher ? calendarOf(watcher) : null;
+    if (row.externalEventId && watcher?.connection.status === "connected" && calendarId) {
       try {
         const token = await accessToken(watcher.connection);
         await api.deleteEvent(
           token,
-          watcher.target.externalCalendarId,
+          calendarId,
           row.externalEventId,
           row.withGuest ? "all" : "none",
         );
+        forgetBusy(watcher.connection.id);
       } catch (error) {
         if (!(error instanceof GoogleError && (error.gone || error.revoked))) throw error;
       }
@@ -451,13 +527,17 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       try {
         result = await insert();
       } catch (error) {
-        if (!(error instanceof GoogleError && error.gone)) throw error;
+        // The main calendar can't be gone, and there's no making another one.
+        if (!(error instanceof GoogleError && error.gone) || calendarId === PRIMARY_CALENDAR) {
+          throw error;
+        }
         await forgetCalendar(watcher.target);
         calendarId = await ensureCalendar(watcher, context.business, token);
         result = await insert();
       }
     }
 
+    forgetBusy(watcher.connection.id);
     await keepLink(context, hosting, result);
     // Google answered without the call ready: it's looked up again later, with backoff.
     const wait = BACKOFF_MINUTES[row.attempts];
@@ -553,6 +633,218 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
     return updated.length > 0;
   };
 
+  // --- Blocked time ----------------------------------------------------------------------
+
+  const loadBlock = async (blockId: string): Promise<BlockContext | null> => {
+    const [row] = await db
+      .select({ block: timeBlocks, business: businesses })
+      .from(timeBlocks)
+      .innerJoin(businesses, eq(businesses.id, timeBlocks.businessId))
+      .where(eq(timeBlocks.id, blockId));
+    return row ? { ...row, watchers: await watchersOf(row.business.id) } : null;
+  };
+
+  const writeBlock = async (row: CalendarBlockEvent, watcher: Watcher, context: BlockContext) => {
+    // Blocks don't change once made: a copy that exists is right.
+    let externalEventId = row.externalEventId;
+    if (!externalEventId) {
+      const { block, business } = context;
+      const token = await accessToken(watcher.connection);
+      const event: GoogleEventInput = {
+        summary: block.reason || TEXT[business.locale === "en" ? "en" : "es"].blocked,
+        description: business.name,
+        location: "",
+        start: { dateTime: block.startsAt.toISOString(), timeZone: business.timezone },
+        end: { dateTime: block.endsAt.toISOString(), timeZone: business.timezone },
+      };
+      const insert = async () =>
+        api.insertEvent(token, await ensureCalendar(watcher, business, token), event, {
+          meeting: false,
+          sendUpdates: "none",
+        });
+      try {
+        externalEventId = (await insert()).id;
+      } catch (error) {
+        if (
+          !(error instanceof GoogleError && error.gone) ||
+          watcher.connection.access === "primary"
+        ) {
+          throw error;
+        }
+        await forgetCalendar(watcher.target);
+        externalEventId = (await insert()).id;
+      }
+    }
+    await db
+      .update(calendarBlockEvents)
+      .set({ externalEventId, dueAt: null, attempts: 0 })
+      .where(eq(calendarBlockEvents.id, row.id));
+  };
+
+  const removeBlockCopy = async (row: CalendarBlockEvent, watcher: Watcher | undefined) => {
+    const calendarId = watcher ? calendarOf(watcher) : null;
+    if (row.externalEventId && watcher?.connection.status === "connected" && calendarId) {
+      try {
+        const token = await accessToken(watcher.connection);
+        await api.deleteEvent(token, calendarId, row.externalEventId, "none");
+        forgetBusy(watcher.connection.id);
+      } catch (error) {
+        if (!(error instanceof GoogleError && (error.gone || error.revoked))) throw error;
+      }
+    }
+    await db.delete(calendarBlockEvents).where(eq(calendarBlockEvents.id, row.id));
+  };
+
+  /** Writes or removes a block's copies that are due, and forgets a removed block without any. */
+  const syncBlock = async (blockId: string, now = Date.now()) => {
+    const context = await loadBlock(blockId);
+    if (!context) return;
+    const rows = await db
+      .select()
+      .from(calendarBlockEvents)
+      .where(
+        and(
+          eq(calendarBlockEvents.blockId, blockId),
+          lte(calendarBlockEvents.dueAt, new Date(now)),
+        ),
+      );
+    for (const row of rows) {
+      const watcher = context.watchers.find((item) => item.target.id === row.targetId);
+      try {
+        if (watcher && wantsBlock(watcher, context.block)) await writeBlock(row, watcher, context);
+        else await removeBlockCopy(row, watcher);
+      } catch (error) {
+        const wait = BACKOFF_MINUTES[row.attempts];
+        const revoked = error instanceof GoogleError && error.revoked;
+        await db
+          .update(calendarBlockEvents)
+          .set({
+            attempts: row.attempts + 1,
+            dueAt: revoked || wait === undefined ? null : new Date(Date.now() + wait * 60_000),
+          })
+          .where(eq(calendarBlockEvents.id, row.id));
+        if (!revoked) console.error("calendar: could not copy a time block", row.id, error);
+      }
+    }
+    if (!context.block.removedAt) return;
+    const [left] = await db
+      .select({ id: calendarBlockEvents.id })
+      .from(calendarBlockEvents)
+      .where(eq(calendarBlockEvents.blockId, blockId))
+      .limit(1);
+    if (!left) await db.delete(timeBlocks).where(eq(timeBlocks.id, blockId));
+  };
+
+  /** Lines up one person's calendar for a business with its blocked time from now on. */
+  const refreshBlocks = async (watcher: Watcher) => {
+    const now = new Date();
+    const upcoming = await db
+      .select()
+      .from(timeBlocks)
+      .where(and(eq(timeBlocks.businessId, watcher.target.businessId), gt(timeBlocks.endsAt, now)));
+    const wanted = upcoming.filter((block) => wantsBlock(watcher, block));
+    if (wanted.length > 0) {
+      await db
+        .insert(calendarBlockEvents)
+        .values(
+          wanted.map((block) => ({ targetId: watcher.target.id, blockId: block.id, dueAt: now })),
+        )
+        .onConflictDoNothing();
+    }
+    const rows = await db
+      .update(calendarBlockEvents)
+      .set({ dueAt: now, attempts: 0 })
+      .where(eq(calendarBlockEvents.targetId, watcher.target.id))
+      .returning({ blockId: calendarBlockEvents.blockId });
+    for (const row of rows.slice(0, INLINE_BACKFILL)) await syncBlock(row.blockId);
+  };
+
+  // --- When people are busy --------------------------------------------------------------
+
+  /** What takes time in someone's main calendar, from Google or from a moment ago. */
+  const busyEvents = async (
+    connection: CalendarConnection,
+    from: Date,
+    to: Date,
+    fresh: boolean,
+  ): Promise<GoogleBusyEvent[]> => {
+    const key = `${connection.id}|${from.getTime()}|${to.getTime()}`;
+    const cached = busyCache.get(key);
+    const age = cached ? Date.now() - cached.at : Number.POSITIVE_INFINITY;
+    if (cached && !fresh && age < BUSY_TTL_MS) return cached.events;
+    try {
+      const events = await api.listBusy(await accessToken(connection), from, to);
+      // Someone who just lost a time to it sees the free ones as they are now.
+      if (fresh) forgetBusy(connection.id);
+      busyCache.delete(key);
+      busyCache.set(key, { at: Date.now(), events });
+      for (const oldest of busyCache.keys()) {
+        if (busyCache.size <= BUSY_CACHE_SIZE) break;
+        busyCache.delete(oldest);
+      }
+      return events;
+    } catch (error) {
+      // The business keeps taking bookings when Google is down.
+      console.error("calendar: could not read busy times", connection.id, error);
+      return cached && age < BUSY_STALE_MS ? cached.events : [];
+    }
+  };
+
+  /**
+   * Of some events in people's calendars, the copies written here that shouldn't take their
+   * time: this business's own (its appointments and blocks already count, margins included) and
+   * other people's appointments an owner or admin follows. What someone has in another business
+   * does take their time.
+   */
+  const ownCopies = async (businessId: string, eventIds: string[]) => {
+    const skip = new Set<string>();
+    if (eventIds.length === 0) return skip;
+    const copies = await db
+      .select({
+        eventId: calendarEvents.externalEventId,
+        businessId: calendarTargets.businessId,
+        resourceId: appointments.resourceId,
+        ownResourceId: businessMembers.resourceId,
+      })
+      .from(calendarEvents)
+      .innerJoin(calendarTargets, eq(calendarTargets.id, calendarEvents.targetId))
+      .innerJoin(calendarConnections, eq(calendarConnections.id, calendarTargets.connectionId))
+      .innerJoin(appointments, eq(appointments.id, calendarEvents.appointmentId))
+      .leftJoin(
+        businessMembers,
+        and(
+          eq(businessMembers.businessId, calendarTargets.businessId),
+          eq(businessMembers.userId, calendarConnections.userId),
+        ),
+      )
+      .where(inArray(calendarEvents.externalEventId, eventIds));
+    for (const copy of copies) {
+      const someoneElses = copy.resourceId !== null && copy.resourceId !== copy.ownResourceId;
+      if (copy.eventId && (copy.businessId === businessId || someoneElses)) skip.add(copy.eventId);
+    }
+    const blocks = await db
+      .select({ eventId: calendarBlockEvents.externalEventId })
+      .from(calendarBlockEvents)
+      .innerJoin(calendarTargets, eq(calendarTargets.id, calendarBlockEvents.targetId))
+      .where(
+        and(
+          inArray(calendarBlockEvents.externalEventId, eventIds),
+          eq(calendarTargets.businessId, businessId),
+        ),
+      );
+    for (const { eventId } of blocks) if (eventId) skip.add(eventId);
+    return skip;
+  };
+
+  const hasTeam = async (businessId: string) => {
+    const [someone] = await db
+      .select({ id: resources.id })
+      .from(resources)
+      .where(and(eq(resources.businessId, businessId), eq(resources.active, true)))
+      .limit(1);
+    return Boolean(someone);
+  };
+
   /** Lines up one person's calendar for a business with its appointments from now on. */
   const refreshTarget = async (target: CalendarTarget) => {
     const [watcher] = await watchersOf(target.businessId, target.id);
@@ -596,18 +888,42 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       .orderBy(asc(calendarEvents.dueAt))
       .limit(INLINE_BACKFILL);
     for (const row of first) await syncAppointment(row.appointmentId, true);
+    await refreshBlocks(watcher);
   };
 
-  /** Removes the business's calendar from the person's account, when it's still reachable. */
+  /** Takes what's still to come out of a main calendar; the past stays, as in any calendar. */
+  const removeUpcoming = async (targetId: string, token: string) => {
+    const now = new Date();
+    const copies = await db
+      .select({ eventId: calendarEvents.externalEventId })
+      .from(calendarEvents)
+      .innerJoin(appointments, eq(appointments.id, calendarEvents.appointmentId))
+      .where(and(eq(calendarEvents.targetId, targetId), gt(appointments.endsAt, now)));
+    const blocks = await db
+      .select({ eventId: calendarBlockEvents.externalEventId })
+      .from(calendarBlockEvents)
+      .innerJoin(timeBlocks, eq(timeBlocks.id, calendarBlockEvents.blockId))
+      .where(and(eq(calendarBlockEvents.targetId, targetId), gt(timeBlocks.endsAt, now)));
+    await inBatches([...copies, ...blocks], async ({ eventId }) => {
+      if (!eventId) return;
+      try {
+        await api.deleteEvent(token, PRIMARY_CALENDAR, eventId, "none");
+      } catch (error) {
+        if (!(error instanceof GoogleError && error.gone)) {
+          console.error("calendar: could not delete a copy", eventId, error);
+        }
+      }
+    });
+  };
+
+  /** Takes the business out of the person's account, when it's still reachable. */
   const dropTarget = async (watcher: Watcher, { deleteCalendar }: { deleteCalendar: boolean }) => {
-    if (
-      deleteCalendar &&
-      watcher.target.externalCalendarId &&
-      watcher.connection.status === "connected"
-    ) {
+    const calendarId = calendarOf(watcher);
+    if (deleteCalendar && calendarId && watcher.connection.status === "connected") {
       try {
         const token = await accessToken(watcher.connection);
-        await api.deleteCalendar(token, watcher.target.externalCalendarId);
+        if (calendarId === PRIMARY_CALENDAR) await removeUpcoming(watcher.target.id, token);
+        else await api.deleteCalendar(token, calendarId);
       } catch (error) {
         if (!(error instanceof GoogleError && (error.gone || error.revoked))) {
           console.error("calendar: could not delete a calendar", watcher.target.id, error);
@@ -618,15 +934,21 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
   };
 
   /** The businesses a person can see, and how they work in each. */
-  const reachOf = async (userId: string) => {
+  const reachOf = async (userId: string): Promise<Place[]> => {
     const [user] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId));
     if (!user) return [];
     if (user.role === "owner") {
-      const all = await db.select({ id: businesses.id }).from(businesses);
+      const all = await db
+        .select({ id: businesses.id, resourceId: businessMembers.resourceId })
+        .from(businesses)
+        .leftJoin(
+          businessMembers,
+          and(eq(businessMembers.businessId, businesses.id), eq(businessMembers.userId, userId)),
+        );
       return all.map((business) => ({
         businessId: business.id,
         role: "owner" as const,
-        resourceId: null,
+        resourceId: business.resourceId,
       }));
     }
     return db
@@ -652,10 +974,125 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
   const targetsOf = (connectionId: string) =>
     db.select().from(calendarTargets).where(eq(calendarTargets.connectionId, connectionId));
 
+  /** Whose appointments someone gets until they choose: with a profile of their own, theirs. */
+  const defaultChoice = (place: { role: Watcher["role"]; resourceId: string | null }) =>
+    place.role !== "professional" && place.resourceId ? [] : null;
+
+  /** Starts a connection's copies over: where they were isn't within reach any more. */
+  const forgetCopies = async (connectionId: string) => {
+    await db
+      .update(calendarTargets)
+      .set({ externalCalendarId: null, calendarName: null })
+      .where(eq(calendarTargets.connectionId, connectionId));
+    const targetIds = (await targetsOf(connectionId)).map((target) => target.id);
+    if (targetIds.length === 0) return;
+    await db
+      .update(calendarEvents)
+      .set({ externalEventId: null, syncedHash: null, withGuest: false })
+      .where(inArray(calendarEvents.targetId, targetIds));
+    await db
+      .update(calendarBlockEvents)
+      .set({ externalEventId: null })
+      .where(inArray(calendarBlockEvents.targetId, targetIds));
+  };
+
+  /**
+   * Someone who had a calendar per business connected their main one: what's still to come
+   * moves there, with its call and its guest, so customers keep the same invitation. The old
+   * calendars stay, with the past in them, for the person to delete.
+   */
+  const moveToPrimary = async (connectionId: string, token: string) => {
+    const now = new Date();
+    const reach = await db
+      .select({
+        target: calendarTargets,
+        resourceId: businessMembers.resourceId,
+        role: users.role,
+        memberRole: businessMembers.role,
+      })
+      .from(calendarTargets)
+      .innerJoin(calendarConnections, eq(calendarConnections.id, calendarTargets.connectionId))
+      .innerJoin(users, eq(users.id, calendarConnections.userId))
+      .leftJoin(
+        businessMembers,
+        and(
+          eq(businessMembers.businessId, calendarTargets.businessId),
+          eq(businessMembers.userId, calendarConnections.userId),
+        ),
+      )
+      .where(eq(calendarTargets.connectionId, connectionId));
+    for (const { target, ...place } of reach) {
+      const rows = await db
+        .select({ copy: calendarEvents, endsAt: appointments.endsAt })
+        .from(calendarEvents)
+        .innerJoin(appointments, eq(appointments.id, calendarEvents.appointmentId))
+        .where(eq(calendarEvents.targetId, target.id));
+      const calendarId = target.externalCalendarId;
+      await inBatches(rows, async ({ copy, endsAt }) => {
+        if (endsAt <= now) {
+          await db.delete(calendarEvents).where(eq(calendarEvents.id, copy.id));
+          return;
+        }
+        if (!copy.externalEventId || !calendarId) return;
+        try {
+          const moved = await api.moveEvent(
+            token,
+            calendarId,
+            copy.externalEventId,
+            PRIMARY_CALENDAR,
+          );
+          await db
+            .update(calendarEvents)
+            .set({ externalEventId: moved.id })
+            .where(eq(calendarEvents.id, copy.id));
+        } catch (error) {
+          console.error("calendar: could not move a copy", copy.id, error);
+          // Written again from scratch; the call was part of the event, so it's a new one.
+          await api.deleteEvent(token, calendarId, copy.externalEventId, "none").catch(() => {});
+          await db
+            .update(calendarEvents)
+            .set({ externalEventId: null, syncedHash: null, withGuest: false })
+            .where(eq(calendarEvents.id, copy.id));
+          if (copy.withGuest) {
+            await db
+              .update(appointments)
+              .set({ meetingUrl: null })
+              .where(eq(appointments.id, copy.appointmentId));
+          }
+        }
+      });
+      const blocks = await db
+        .select()
+        .from(calendarBlockEvents)
+        .where(eq(calendarBlockEvents.targetId, target.id));
+      await inBatches(blocks, async (copy) => {
+        if (copy.externalEventId && calendarId) {
+          await api.deleteEvent(token, calendarId, copy.externalEventId, "none").catch(() => {});
+        }
+        await db.delete(calendarBlockEvents).where(eq(calendarBlockEvents.id, copy.id));
+      });
+      const role = place.role === "owner" ? ("owner" as const) : place.memberRole;
+      await db
+        .update(calendarTargets)
+        .set({
+          externalCalendarId: null,
+          calendarName: null,
+          // The whole team's fit in a calendar apart; in their own, only theirs.
+          resourceIds: target.resourceIds ?? defaultChoice({ role, resourceId: place.resourceId }),
+        })
+        .where(eq(calendarTargets.id, target.id));
+    }
+  };
+
   return {
     /** Whether this install has a Google client set up. */
     get available() {
       return google !== null;
+    },
+
+    /** What connecting asks for on this install. */
+    get access(): CalendarAccess {
+      return google?.calendarAccess ?? "separate";
     },
 
     /**
@@ -688,10 +1125,95 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       if (!google) return hosts;
       for (const watcher of await watchersOf(businessId)) {
         if (watcher.connection.status !== "connected") continue;
-        if (watcher.role === "professional" && watcher.resourceId) hosts.add(watcher.resourceId);
+        if (watcher.role && watcher.resourceId) hosts.add(watcher.resourceId);
         if (watcher.role === "owner" || watcher.role === "admin") hosts.add(null);
       }
       return hosts;
+    },
+
+    /**
+     * When the people who take appointments are busy in their own main calendars, from the
+     * first date to the last one, for `loadSchedules`. Read it before a transaction, and with
+     * `fresh` right before booking; otherwise it can be a minute old. In a business without
+     * professionals it's the calendar of whoever hosts its calls.
+     */
+    async busyTimes(
+      business: Pick<Business, "id" | "timezone">,
+      fromDate: string,
+      toDate: string,
+      { fresh = false }: { fresh?: boolean } = {},
+    ): Promise<OutsideBusy> {
+      const busy = new Map<string | null, Interval[]>();
+      if (!google) return busy;
+      const able = (await watchersOf(business.id)).filter(
+        (watcher) => watcher.connection.status === "connected" && watcher.role,
+      );
+      const readable = (watcher: Watcher | undefined): watcher is Watcher =>
+        watcher?.connection.access === "primary" && watcher.target.blocksTimes;
+      const people = able
+        .filter((watcher) => watcher.resourceId && readable(watcher))
+        .map((watcher) => ({ watcher, resourceId: watcher.resourceId }));
+      const host = able.find((watcher) => watcher.role !== "professional");
+      if (readable(host) && !(await hasTeam(business.id))) {
+        people.push({ watcher: host, resourceId: null });
+      }
+      if (people.length === 0) return busy;
+
+      // A day more on each side: margins reach past midnight, and so do other time zones.
+      const from = new Date(zonedTimeToInstant(fromDate, 0, business.timezone) - DAY_MS);
+      const to = new Date(zonedTimeToInstant(addDays(toDate, 1), 0, business.timezone) + DAY_MS);
+      const read = await Promise.all(
+        people.map(async ({ watcher, resourceId }) => ({
+          resourceId,
+          events: await busyEvents(watcher.connection, from, to, fresh),
+        })),
+      );
+      const skip = await ownCopies(business.id, [
+        ...new Set(read.flatMap(({ events }) => events.map((event) => event.id))),
+      ]);
+      // An all-day event takes the day as the business lives it.
+      const instant = ({ dateTime, date }: { dateTime?: string; date?: string }) =>
+        dateTime
+          ? new Date(dateTime).getTime()
+          : date
+            ? zonedTimeToInstant(date, 0, business.timezone)
+            : Number.NaN;
+      for (const { resourceId, events } of read) {
+        const intervals = events
+          .filter((event) => !skip.has(event.id))
+          .map((event) => ({ start: instant(event.start), end: instant(event.end) }))
+          .filter((interval) => interval.end > interval.start);
+        busy.set(resourceId, [...(busy.get(resourceId) ?? []), ...intervals]);
+      }
+      return busy;
+    },
+
+    /**
+     * Someone blocked time, or took a block off (`removedAt`): the calendars of the people it
+     * concerns follow. Never fails the change.
+     */
+    async blockChanged(blockId: string) {
+      try {
+        const context = await loadBlock(blockId);
+        if (!context) return;
+        const now = new Date();
+        const wanted = google
+          ? context.watchers.filter((watcher) => wantsBlock(watcher, context.block))
+          : [];
+        if (wanted.length > 0) {
+          await db
+            .insert(calendarBlockEvents)
+            .values(wanted.map((watcher) => ({ targetId: watcher.target.id, blockId, dueAt: now })))
+            .onConflictDoNothing();
+        }
+        await db
+          .update(calendarBlockEvents)
+          .set({ dueAt: now, attempts: 0 })
+          .where(eq(calendarBlockEvents.blockId, blockId));
+        await syncBlock(blockId, now.getTime());
+      } catch (error) {
+        console.error("calendar: could not follow a time block", blockId, error);
+      }
     },
 
     /** The business was renamed: its calendars follow. */
@@ -710,13 +1232,17 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       }
     },
 
-    /** Someone's access to a business changed or ended: their calendar there follows. */
+    /**
+     * Someone's access to a business changed or ended, or which professional they are: their
+     * calendar there follows. Someone who starts taking appointments gets them without having
+     * to turn the business on.
+     */
     async memberChanged(businessId: string, userId: string) {
       if (!google) return;
       try {
         const connection = await connectionOf(userId);
         if (!connection) return;
-        const [target] = await db
+        let [target] = await db
           .select()
           .from(calendarTargets)
           .where(
@@ -725,6 +1251,14 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
               eq(calendarTargets.businessId, businessId),
             ),
           );
+        if (!target) {
+          const place = (await reachOf(userId)).find((row) => row.businessId === businessId);
+          if (!place?.resourceId || connection.status !== "connected") return;
+          [target] = await db
+            .insert(calendarTargets)
+            .values({ connectionId: connection.id, businessId, resourceIds: defaultChoice(place) })
+            .returning();
+        }
         if (!target) return;
         const [watcher] = await watchersOf(businessId, target.id);
         if (!watcher) return;
@@ -758,6 +1292,7 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
               provider: connection.provider,
               email: connection.accountEmail,
               status: connection.status,
+              access: connection.access,
               connectedAt: connection.createdAt,
             }
           : null,
@@ -769,6 +1304,7 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
             resourceId: place.resourceId,
             enabled: Boolean(target),
             resourceIds: target?.resourceIds ?? null,
+            blocksTimes: target?.blocksTimes ?? true,
             failing: target ? problems.filter((row) => row.targetId === target.id).length : 0,
           };
         }),
@@ -777,13 +1313,14 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
 
     /**
      * Stores a connection Google just granted. A different Google account than before starts
-     * over: the calendars made in the old one stay there.
+     * over: what was written in the old one stays there.
      */
-    async connect(userId: string, tokens: GrantedTokens) {
+    async connect(userId: string, tokens: GrantedTokens & { access: CalendarAccess }) {
       const existing = await connectionOf(userId);
       const values = {
         accountId: tokens.accountId,
         accountEmail: tokens.email,
+        access: tokens.access,
         encryptedRefreshToken: encryptSecret(config.secret, tokens.refreshToken),
         encryptedAccessToken: encryptSecret(config.secret, tokens.accessToken),
         accessTokenExpiresAt: tokens.expiresAt,
@@ -792,23 +1329,27 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       };
       let connectionId: string;
       if (existing) {
+        const sameAccount = existing.accountId === tokens.accountId;
+        // From the main calendar back to one per business: only the old access reaches it.
+        if (sameAccount && existing.access === "primary" && tokens.access === "separate") {
+          try {
+            const token = await accessToken(existing);
+            for (const target of await targetsOf(existing.id)) {
+              await removeUpcoming(target.id, token);
+            }
+          } catch (error) {
+            console.error("calendar: could not clear a main calendar", existing.id, error);
+          }
+        }
         await db
           .update(calendarConnections)
           .set(values)
           .where(eq(calendarConnections.id, existing.id));
         connectionId = existing.id;
-        if (existing.accountId !== tokens.accountId) {
-          await db
-            .update(calendarTargets)
-            .set({ externalCalendarId: null, calendarName: null })
-            .where(eq(calendarTargets.connectionId, existing.id));
-          const targetIds = (await targetsOf(existing.id)).map((target) => target.id);
-          if (targetIds.length > 0) {
-            await db
-              .update(calendarEvents)
-              .set({ externalEventId: null, syncedHash: null, withGuest: false })
-              .where(inArray(calendarEvents.targetId, targetIds));
-          }
+        if (sameAccount && existing.access === "separate" && tokens.access === "primary") {
+          await moveToPrimary(existing.id, tokens.accessToken);
+        } else if (!sameAccount || existing.access !== tokens.access) {
+          await forgetCopies(existing.id);
         }
       } else {
         const [created] = await db
@@ -823,12 +1364,24 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       if (targets.length === 0) {
         // First time: the businesses where they take appointments, or their only one.
         const reach = await reachOf(userId);
-        const chosen =
-          reach.length === 1 ? reach : reach.filter((place) => place.role === "professional");
+        const chosen: Place[] = [];
+        for (const place of reach) {
+          // A whole team's appointments don't land in someone's main calendar unasked.
+          const only =
+            reach.length === 1 &&
+            (tokens.access === "separate" || !(await hasTeam(place.businessId)));
+          if (place.role === "professional" || place.resourceId || only) chosen.push(place);
+        }
         if (chosen.length > 0) {
           targets = await db
             .insert(calendarTargets)
-            .values(chosen.map((place) => ({ connectionId, businessId: place.businessId })))
+            .values(
+              chosen.map((place) => ({
+                connectionId,
+                businessId: place.businessId,
+                resourceIds: defaultChoice(place),
+              })),
+            )
             .returning();
         }
       }
@@ -841,10 +1394,18 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       }
     },
 
-    /** Turns one business on or off for the person, or changes whose appointments go there. */
+    /**
+     * Turns one business on or off for the person, or changes whose appointments go there and
+     * whether their own calendar takes their time in it.
+     */
     async setTarget(
       userId: string,
-      input: { businessId: string; enabled: boolean; resourceIds?: string[] | null },
+      input: {
+        businessId: string;
+        enabled: boolean;
+        resourceIds?: string[] | null;
+        blocksTimes?: boolean;
+      },
     ) {
       const connection = await connectionOf(userId);
       if (!connection) return "not_connected" as const;
@@ -867,9 +1428,23 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
         return "ok" as const;
       }
       // A professional's own appointments are theirs to get, and no one else's.
-      const resourceIds = place.role === "professional" ? null : (input.resourceIds ?? null);
+      const resourceIds =
+        place.role === "professional"
+          ? null
+          : input.resourceIds === undefined
+            ? defaultChoice(place)
+            : input.resourceIds;
+      const { blocksTimes } = input;
       let target = current;
       if (target) {
+        if (blocksTimes !== undefined) {
+          await db
+            .update(calendarTargets)
+            .set({ blocksTimes })
+            .where(eq(calendarTargets.id, target.id));
+          // Only what's read from Google changes, not what's written there.
+          if (input.resourceIds === undefined) return "ok" as const;
+        }
         if (input.resourceIds !== undefined) {
           [target] = await db
             .update(calendarTargets)
@@ -880,7 +1455,12 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       } else {
         [target] = await db
           .insert(calendarTargets)
-          .values({ connectionId: connection.id, businessId: input.businessId, resourceIds })
+          .values({
+            connectionId: connection.id,
+            businessId: input.businessId,
+            resourceIds,
+            ...(blocksTimes === undefined ? {} : { blocksTimes }),
+          })
           .returning();
       }
       if (target && connection.status === "connected") await refreshTarget(target);
@@ -888,8 +1468,9 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
     },
 
     /**
-     * Disconnects the person's calendar: their business calendars are deleted from it unless
-     * they want to keep them, and the install's access is revoked.
+     * Disconnects the person's calendar: their business calendars, or in their main one the
+     * appointments to come, are deleted unless they want to keep them, and the install's
+     * access is revoked.
      */
     async disconnect(userId: string, { deleteCalendars }: { deleteCalendars: boolean }) {
       const connection = await connectionOf(userId);
@@ -945,6 +1526,19 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
           await syncAppointment(appointmentId, true, now);
         } catch (error) {
           console.error("calendar: sweep could not sync an appointment", appointmentId, error);
+        }
+      }
+
+      const dueBlocks = await db
+        .selectDistinct({ blockId: calendarBlockEvents.blockId })
+        .from(calendarBlockEvents)
+        .where(lte(calendarBlockEvents.dueAt, new Date(now)))
+        .limit(SWEEP_LIMIT);
+      for (const { blockId } of dueBlocks) {
+        try {
+          await syncBlock(blockId, now);
+        } catch (error) {
+          console.error("calendar: sweep could not sync a time block", blockId, error);
         }
       }
     },

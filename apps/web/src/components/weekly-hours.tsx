@@ -17,7 +17,7 @@ export function weekdayName(weekday: number, language: string, style: "long" | "
 }
 
 /** A time typed by hand, always shown as 24-hour HH:MM whatever the browser's locale. */
-function TimeInput({
+export function TimeInput({
   value,
   onChange,
   label,

@@ -58,6 +58,10 @@ A business with several locations needs a `location_id` (from `get_business_info
 free times and to book; agents should ask the customer which location they want. With one
 location it can be left out. Hours and closures tools take an optional `location_id` too.
 
+`create_service` and `update_service` take `assignment` (`balanced` or `priority`) and
+`assignment_priority` (professional ids, first choice first): who gets an appointment booked
+without choosing a professional.
+
 How close to an appointment customers can still move or cancel it is set in **Opening
 hours → Online booking → Customer changes** (2 hours by default, or "only the business").
 

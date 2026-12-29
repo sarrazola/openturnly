@@ -10,9 +10,11 @@ import {
   resources,
   type Service,
 } from "../db/schema.ts";
+import { assignProfessional } from "./assignment.ts";
+import type { OutsideBusy } from "./calendar-sync.ts";
 import { businessCountry } from "./holidays.ts";
 import { apiError } from "./http.ts";
-import { bookingRules, loadSchedules, pickLeastBusy } from "./schedules.ts";
+import { bookingRules, loadSchedules } from "./schedules.ts";
 
 /**
  * The business moving its own appointments: opening hours, closures and other bookings
@@ -34,6 +36,8 @@ export async function moveAppointment(
   service: Service,
   input: { locationId: string; resourceId: string | null; date: string; time: string },
   rules: BookingRules,
+  /** What's in the professionals' own calendars that day (`busyTimes`, without a cache). */
+  outsideBusy?: OutsideBusy,
 ): Promise<Appointment> {
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${business.id}, 0))`);
@@ -45,7 +49,7 @@ export async function moveAppointment(
       input.resourceId,
       input.date,
       input.date,
-      current.id,
+      { ignoreAppointmentId: current.id, outsideBusy },
     );
     // The same service keeps the margins it was booked with; another one brings its own.
     const sameService = service.id === current.serviceId;
@@ -61,7 +65,9 @@ export async function moveAppointment(
     );
     if (!slot) throw apiError(409, "slot_taken");
 
-    const resourceId = pickLeastBusy(slot.resourceIds, schedules, slot.start);
+    const resourceId = await assignProfessional(tx, service, slot.resourceIds, {
+      ignoreAppointmentId: current.id,
+    });
     const [resource] = resourceId
       ? await tx
           .select({ name: resources.name })

@@ -920,8 +920,21 @@ export const en: Messages<typeof es> = {
   },
   calendarSync: {
     title: "Google Calendar",
-    description:
-      "Your appointments show up in your Google Calendar, in a calendar named after each business.",
+    description: {
+      separate:
+        "Your appointments show up in your Google Calendar, in a calendar named after each business.",
+      primary:
+        "Your appointments show up in your main Google calendar, and the hours you already have taken there aren't offered for booking.",
+    },
+    upgradeHint:
+      "Your appointments can now go to your main calendar, and the hours you have taken there aren't offered. Connect it again to turn it on: your upcoming appointments move by themselves.",
+    upgrade: "Use my main calendar",
+    blocksTimes: "Don't offer my busy hours",
+    blocksTimesHint:
+      "When you have something in your main Google calendar, nobody can book you at that time.",
+    ownAndSome_one: "Yours and {{count}} more professional's appointments",
+    ownAndSome_other: "Yours and {{count}} more professionals' appointments",
+    mineOption: "Mine and…",
     pitch:
       "Connect your Google account and every appointment booked with you lands in your calendar. Online services get their Google Meet video call.",
     connect: "Connect Google Calendar",
@@ -944,10 +957,14 @@ export const en: Messages<typeof es> = {
     disconnect: "Disconnect",
     disconnectTitle: "Disconnect Google Calendar",
     disconnectHint: "Appointments stop arriving in your calendar.",
-    disconnectBody:
-      "What should happen to your businesses' calendars in Google? Deleting them takes all their appointments with them.",
-    keepCalendars: "Keep them",
-    deleteCalendars: "Delete them",
+    disconnectBody: {
+      separate:
+        "What should happen to your businesses' calendars in Google? Deleting them takes all their appointments with them.",
+      primary:
+        "What should happen to your upcoming appointments in Google? Deleting them also takes the video calls out of the invited customers' calendars.",
+    },
+    keep: { separate: "Keep them", primary: "Keep them" },
+    delete: { separate: "Delete them", primary: "Delete them" },
     outcomes: {
       connected: "Google Calendar connected",
       denied: "You didn't give the permission in Google",
@@ -1103,6 +1120,32 @@ export const en: Messages<typeof es> = {
     subtitle: "Appointments booked by your customers.",
     filterProfessional: "Staff member",
     allProfessionals: "All staff",
+    mine: "My calendar",
+    block: {
+      action: "Block time",
+      title: "Block time",
+      hint: "Nobody can book during it.",
+      who: "Whose",
+      everyone: "The whole business",
+      hours: "Hours",
+      from: "From",
+      to: "To",
+      reason: "Reason",
+      reasonHint: "Only your team sees it.",
+      reasonPlaceholder: "Meeting, doctor's appointment…",
+      save: "Block",
+      created: "Time blocked",
+      createdOver_one:
+        "Time blocked. There's {{count}} appointment in it and it stays: move it if you can't take it.",
+      createdOver_other:
+        "Time blocked. There are {{count}} appointments in it and they stay: move them if you can't take them.",
+      blocked: "Blocked",
+      note: "Nobody can book at this time.",
+      remove: "Remove block",
+      removeTitle: "Remove this block?",
+      removeBody: "The time can be booked again.",
+      removed: "Block removed",
+    },
     location: "Location",
     noAppointments: "No appointments in these dates.",
     startTitle: "Set up your business to take bookings",
@@ -1929,6 +1972,17 @@ export const en: Messages<typeof es> = {
       "We try again every hour. Check that your Mercado Pago account has available balance.",
   },
   services: {
+    assignmentLabel: "Who gets the appointment",
+    assignments: { balanced: "Balanced", priority: "By priority" },
+    assignmentHints: {
+      balanced:
+        "When someone books without choosing a staff member, whoever has the fewest appointments for this service gets it. Between equals, whoever has gone longest without one.",
+      priority:
+        "When someone books without choosing a staff member, the first person on the list gets it. If they're busy, the next one.",
+    },
+    priorityOrder: "Order of priority",
+    moveUp: "Move {{name}} up",
+    moveDown: "Move {{name}} down",
     bufferBefore: "Margin before",
     bufferAfter: "Margin after",
     bufferHint:
@@ -1988,6 +2042,11 @@ export const en: Messages<typeof es> = {
     deleteBody: "It will no longer appear on your booking page. Existing appointments are kept.",
   },
   professionals: {
+    account: "Linked account",
+    accountNone: "None",
+    accountHint:
+      "If this person is an owner or admin, choose their account: they still see the whole business, and also take appointments with their own Google Calendar.",
+    accountTheirs: "They sign in with their own staff user. Change it in Users.",
     addPhoto: "Add photo",
     changePhoto: "Change photo",
     removePhoto: "Remove photo",
@@ -2503,6 +2562,10 @@ export const en: Messages<typeof es> = {
     customer_not_found: "That customer no longer exists.",
     customer_exists: "You already have a customer with that email.",
     closure_exists: "Those dates already have a closure.",
+    time_block_not_found: "That block no longer exists.",
+    end_end_before_start: "The end time must be after the start.",
+    linkedUserId_profile_taken: "This staff member already signs in with their own user.",
+    linkedUserId_invalid_value: "That account no longer manages this business.",
     endDate_end_before_start: "The last day comes before the first.",
     endDate_too_long: "A closure can last up to a year.",
     invalid_color: "Use a colour like #0f766e.",

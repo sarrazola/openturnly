@@ -1,14 +1,16 @@
 import { professionalSchema } from "@openturnly/core";
-import { and, asc, eq, inArray, max } from "drizzle-orm";
+import { and, asc, eq, inArray, max, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
   type Business,
+  businessMembers,
   resourceLocations,
   resourcePhotos,
   resourceServices,
   resources,
   services,
+  users,
   weeklyHours,
 } from "../db/schema.ts";
 import { apiError, type BusinessEnv, type Deps, parseBody } from "../lib/http.ts";
@@ -16,7 +18,7 @@ import { imageType, MAX_IMAGE_BYTES, photoUrls } from "../lib/images.ts";
 import { allLocationIds, setResourceLocations } from "../lib/locations.ts";
 import type { Queryable } from "../lib/schedules.ts";
 
-export function professionalRoutes({ db }: Deps) {
+export function professionalRoutes({ db, calendar }: Deps) {
   const findProfessional = async (businessId: string, resourceId: string) => {
     const [professional] = await db
       .select()
@@ -45,6 +47,88 @@ export function professionalRoutes({ db }: Deps) {
       .values(valid.map((service) => ({ resourceId, serviceId: service.id })));
   };
 
+  /** Who can sign in to the business, and which professional each one is. */
+  const accountsOf = async (businessId: string) => {
+    const rows = await db
+      .select({
+        userId: users.id,
+        name: users.name,
+        email: users.email,
+        userRole: users.role,
+        memberRole: businessMembers.role,
+        resourceId: businessMembers.resourceId,
+      })
+      .from(users)
+      .leftJoin(
+        businessMembers,
+        and(eq(businessMembers.userId, users.id), eq(businessMembers.businessId, businessId)),
+      )
+      .where(or(eq(users.role, "owner"), eq(businessMembers.businessId, businessId)))
+      .orderBy(asc(users.name));
+    return rows.flatMap(({ userRole, memberRole, ...account }) => {
+      const role = userRole === "owner" ? ("owner" as const) : memberRole;
+      return role ? [{ ...account, role }] : [];
+    });
+  };
+
+  /**
+   * Makes an owner or admin this professional, or nobody. Each person is one professional per
+   * business, and each professional one person. Returns the people it changed.
+   */
+  const setLinkedUser = async (
+    tx: Queryable,
+    businessId: string,
+    resourceId: string,
+    userId: string | null,
+  ) => {
+    const holders = await tx
+      .select({ userId: businessMembers.userId, role: businessMembers.role })
+      .from(businessMembers)
+      .where(
+        and(eq(businessMembers.businessId, businessId), eq(businessMembers.resourceId, resourceId)),
+      );
+    if (holders.some((holder) => holder.userId === userId)) return [];
+    if (holders.some((holder) => holder.role === "professional")) {
+      // Their access is what links them: it's changed there.
+      if (userId === null) return [];
+      throw apiError(409, "profile_taken", { linkedUserId: "profile_taken" });
+    }
+    const changed = holders.map((holder) => holder.userId);
+    if (changed.length > 0) {
+      await tx
+        .update(businessMembers)
+        .set({ resourceId: null })
+        .where(
+          and(eq(businessMembers.businessId, businessId), inArray(businessMembers.userId, changed)),
+        );
+    }
+    if (userId === null) return changed;
+    const [user] = await tx
+      .select({ role: users.role, memberRole: businessMembers.role })
+      .from(users)
+      .leftJoin(
+        businessMembers,
+        and(eq(businessMembers.userId, users.id), eq(businessMembers.businessId, businessId)),
+      )
+      .where(eq(users.id, userId));
+    if (user?.role !== "owner" && user?.memberRole !== "admin") {
+      throw apiError(400, "validation_failed", { linkedUserId: "invalid_value" });
+    }
+    await tx
+      .insert(businessMembers)
+      .values({ businessId, userId, role: "admin", resourceId })
+      .onConflictDoUpdate({
+        target: [businessMembers.businessId, businessMembers.userId],
+        set: { resourceId },
+      });
+    return [...changed, userId];
+  };
+
+  /** Their calendars follow who takes which appointments. */
+  const linksChanged = async (businessId: string, userIds: string[]) => {
+    for (const userId of userIds) await calendar.memberChanged(businessId, userId);
+  };
+
   const photoOf = async (business: Business, resourceId: string) =>
     (await photoUrls(db, business.slug, [resourceId])).get(resourceId) ?? null;
 
@@ -68,6 +152,9 @@ export function professionalRoutes({ db }: Deps) {
                   .where(inArray(resourceLocations.resourceId, ids)),
               ])
             : [[], []];
+        // Professionals don't manage who is who.
+        const accounts =
+          c.get("access").role === "professional" ? [] : await accountsOf(businessId);
         const photos = await photoUrls(db, c.get("business").slug, ids);
         const withOwnHours = new Set(
           (
@@ -88,13 +175,20 @@ export function professionalRoutes({ db }: Deps) {
               .map((place) => place.locationId),
             hasOwnHours: withOwnHours.has(professional.id),
             photoUrl: photos.get(professional.id) ?? null,
+            linkedUserId:
+              accounts.find((account) => account.resourceId === professional.id)?.userId ?? null,
           })),
+          accounts: accounts.map(({ resourceId: _, ...account }) => account),
         });
       })
 
       .post("/", async (c) => {
         const businessId = c.get("business").id;
-        const { serviceIds, locationIds, ...input } = await parseBody(c, professionalSchema);
+        const { serviceIds, locationIds, linkedUserId, ...input } = await parseBody(
+          c,
+          professionalSchema,
+        );
+        let relinked: string[] = [];
         const professional = await db.transaction(async (tx) => {
           const [last] = await tx
             .select({ position: max(resources.position) })
@@ -112,18 +206,23 @@ export function professionalRoutes({ db }: Deps) {
             created.id,
             locationIds ?? (await allLocationIds(tx, businessId)),
           );
+          if (linkedUserId) {
+            relinked = await setLinkedUser(tx, businessId, created.id, linkedUserId);
+          }
           return created;
         });
+        await linksChanged(businessId, relinked);
         return c.json({ professional: { ...professional, photoUrl: null } }, 201);
       })
 
       .patch("/:resourceId", async (c) => {
         const businessId = c.get("business").id;
         const current = await findProfessional(businessId, c.req.param("resourceId"));
-        const { serviceIds, locationIds, ...input } = await parseBody(
+        const { serviceIds, locationIds, linkedUserId, ...input } = await parseBody(
           c,
           professionalSchema.partial(),
         );
+        let relinked: string[] = [];
         const professional = await db.transaction(async (tx) => {
           const [updated] =
             Object.keys(input).length > 0
@@ -135,8 +234,12 @@ export function professionalRoutes({ db }: Deps) {
               : [current];
           if (serviceIds) await setServices(tx, businessId, current.id, serviceIds);
           if (locationIds) await setResourceLocations(tx, businessId, current.id, locationIds);
+          if (linkedUserId !== undefined) {
+            relinked = await setLinkedUser(tx, businessId, current.id, linkedUserId);
+          }
           return updated;
         });
+        await linksChanged(businessId, relinked);
         return c.json({
           professional: {
             ...professional,

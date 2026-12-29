@@ -144,11 +144,14 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       professionalId ?? null,
       from,
       to,
-      undefined,
-      // Customers get online services only with whoever can host the call, as on the page.
-      !admin && service.mode === "online"
-        ? await ctx.calendar.meetingHosts(business.id)
-        : undefined,
+      {
+        // Customers get online services only with whoever can host the call, as on the page.
+        onlyResources:
+          !admin && service.mode === "online"
+            ? await ctx.calendar.meetingHosts(business.id)
+            : undefined,
+        outsideBusy: await ctx.calendar.busyTimes(business, from, to),
+      },
     );
     const rules = admin ? staffRules(business) : bookingRules(business);
     const all = slotsBetween(from, to, service, schedules, rules, Date.now());
@@ -691,6 +694,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
             time: args.time,
           },
           bookingRules(business),
+          await ctx.calendar.busyTimes(business, args.date, args.date, { fresh: true }),
         );
         await ctx.calendar.appointmentChanged(moved.id);
         await ctx.automations.emit(moved.id, "rescheduled", appointment.startsAt);

@@ -8,7 +8,7 @@ import {
   passwordResetSchema,
   sampleBusinessSchema,
 } from "@openturnly/core";
-import { and, asc, eq, gt, isNull, ne } from "drizzle-orm";
+import { and, asc, eq, exists, gt, isNull, ne } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Db } from "../db/client.ts";
 import {
@@ -60,9 +60,22 @@ export function businessRoutes({ db, config, auth, guard, calendar }: Deps) {
         const user = requireUser(c);
         const rows: { business: Business; access: BusinessAccess }[] =
           user.role === "owner"
-            ? (await db.select().from(businesses).orderBy(asc(businesses.name))).map(
-                (business) => ({ business, access: { role: "owner", resourceId: null } }),
-              )
+            ? (
+                await db
+                  .select({ business: businesses, resourceId: businessMembers.resourceId })
+                  .from(businesses)
+                  .leftJoin(
+                    businessMembers,
+                    and(
+                      eq(businessMembers.businessId, businesses.id),
+                      eq(businessMembers.userId, user.id),
+                    ),
+                  )
+                  .orderBy(asc(businesses.name))
+              ).map(({ business, resourceId }) => ({
+                business,
+                access: { role: "owner", resourceId },
+              }))
             : (
                 await db
                   .select({
@@ -191,7 +204,8 @@ export function businessRoutes({ db, config, auth, guard, calendar }: Deps) {
           .from(businessMembers)
           .innerJoin(users, eq(users.id, businessMembers.userId))
           .leftJoin(resources, eq(resources.id, businessMembers.resourceId))
-          .where(eq(businessMembers.businessId, business.id))
+          // The instance owner has access without being a member; their row is only a link.
+          .where(and(eq(businessMembers.businessId, business.id), ne(users.role, "owner")))
           .orderBy(asc(users.name));
         const pending = await db
           .select({
@@ -327,13 +341,13 @@ export function businessRoutes({ db, config, auth, guard, calendar }: Deps) {
         await assertProfileFree(db, business.id, input.resourceId, userId);
         const updated = await db
           .update(businessMembers)
-          .set({
-            role: input.role,
-            resourceId: input.role === "professional" ? input.resourceId : null,
-          })
-          .where(
-            and(eq(businessMembers.businessId, business.id), eq(businessMembers.userId, userId)),
+          // An admin keeps the profile they take appointments as (set from the professional).
+          .set(
+            input.role === "professional"
+              ? { role: input.role, resourceId: input.resourceId }
+              : { role: input.role },
           )
+          .where(memberIs(db, business.id, userId))
           .returning({ userId: businessMembers.userId });
         if (updated.length === 0) throw apiError(404, "member_not_found");
         await calendar.memberChanged(business.id, userId);
@@ -352,7 +366,8 @@ export function businessRoutes({ db, config, auth, guard, calendar }: Deps) {
         const memberships = await db
           .select({ businessId: businessMembers.businessId })
           .from(businessMembers)
-          .where(eq(businessMembers.userId, userId));
+          .innerJoin(users, eq(users.id, businessMembers.userId))
+          .where(and(eq(businessMembers.userId, userId), ne(users.role, "owner")));
         if (!memberships.some((membership) => membership.businessId === business.id)) {
           throw apiError(404, "member_not_found");
         }
@@ -377,14 +392,7 @@ export function businessRoutes({ db, config, auth, guard, calendar }: Deps) {
         const user = requireUser(c);
         const business = await findManagedBusiness(db, user, c.req.param("id"));
         if (c.req.param("userId") === user.id) throw apiError(400, "cannot_remove_self");
-        await db
-          .delete(businessMembers)
-          .where(
-            and(
-              eq(businessMembers.businessId, business.id),
-              eq(businessMembers.userId, c.req.param("userId")),
-            ),
-          );
+        await db.delete(businessMembers).where(memberIs(db, business.id, c.req.param("userId")));
         await calendar.memberChanged(business.id, c.req.param("userId"));
         return c.body(null, 204);
       })
@@ -401,6 +409,20 @@ export function businessRoutes({ db, config, auth, guard, calendar }: Deps) {
           );
         return c.body(null, 204);
       })
+  );
+}
+
+/** Someone's access to a business. Never the instance owner's row, which gives none. */
+function memberIs(db: Db, businessId: string, userId: string) {
+  return and(
+    eq(businessMembers.businessId, businessId),
+    eq(businessMembers.userId, userId),
+    exists(
+      db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.id, userId), ne(users.role, "owner"))),
+    ),
   );
 }
 

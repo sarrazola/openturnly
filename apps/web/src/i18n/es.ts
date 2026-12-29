@@ -922,8 +922,21 @@ export const es = {
   },
   calendarSync: {
     title: "Google Calendar",
-    description:
-      "Tus citas aparecen solas en tu Google Calendar, en un calendario con el nombre de cada negocio.",
+    description: {
+      separate:
+        "Tus citas aparecen solas en tu Google Calendar, en un calendario con el nombre de cada negocio.",
+      primary:
+        "Tus citas aparecen solas en tu calendario principal de Google, y las horas que ya tengas ocupadas ahí no se ofrecen para reservar.",
+    },
+    upgradeHint:
+      "Ahora tus citas pueden ir a tu calendario principal, y las horas que tengas ocupadas ahí no se ofrecen. Conéctalo otra vez para activarlo: tus próximas citas se pasan solas.",
+    upgrade: "Usar mi calendario principal",
+    blocksTimes: "No ofrecer mis horas ocupadas",
+    blocksTimesHint:
+      "Si tienes algo en tu calendario principal de Google, nadie puede reservar contigo a esa hora.",
+    ownAndSome_one: "Tus citas y las de {{count}} profesional más",
+    ownAndSome_other: "Tus citas y las de {{count}} profesionales más",
+    mineOption: "Las mías y las de…",
     pitch:
       "Conecta tu cuenta de Google y cada cita que agenden contigo queda en tu calendario. Los servicios en línea crean su videollamada de Google Meet.",
     connect: "Conectar Google Calendar",
@@ -946,10 +959,14 @@ export const es = {
     disconnect: "Desconectar",
     disconnectTitle: "Desconectar Google Calendar",
     disconnectHint: "Las citas dejan de llegar a tu calendario.",
-    disconnectBody:
-      "¿Qué hacemos con los calendarios de tus negocios en Google? Si los borras, se van con todas sus citas.",
-    keepCalendars: "Conservarlos",
-    deleteCalendars: "Borrarlos",
+    disconnectBody: {
+      separate:
+        "¿Qué hacemos con los calendarios de tus negocios en Google? Si los borras, se van con todas sus citas.",
+      primary:
+        "¿Qué hacemos con tus próximas citas en Google? Si las borras, las videollamadas también desaparecen del calendario de los clientes invitados.",
+    },
+    keep: { separate: "Conservarlos", primary: "Conservarlas" },
+    delete: { separate: "Borrarlos", primary: "Borrarlas" },
     outcomes: {
       connected: "Google Calendar conectado",
       denied: "No diste el permiso en Google",
@@ -1102,6 +1119,32 @@ export const es = {
     subtitle: "Las citas que te reservan tus clientes.",
     filterProfessional: "Profesional",
     allProfessionals: "Todos los profesionales",
+    mine: "Mi agenda",
+    block: {
+      action: "Bloquear horario",
+      title: "Bloquear horario",
+      hint: "Nadie puede reservar en ese rato.",
+      who: "De quién",
+      everyone: "Todo el negocio",
+      hours: "Horario",
+      from: "Desde",
+      to: "Hasta",
+      reason: "Motivo",
+      reasonHint: "Solo lo ve tu equipo.",
+      reasonPlaceholder: "Reunión, cita médica…",
+      save: "Bloquear",
+      created: "Horario bloqueado",
+      createdOver_one:
+        "Horario bloqueado. Hay {{count}} cita en ese rato y se mantiene: muévela si no puedes atenderla.",
+      createdOver_other:
+        "Horario bloqueado. Hay {{count}} citas en ese rato y se mantienen: muévelas si no puedes atenderlas.",
+      blocked: "Bloqueado",
+      note: "Nadie puede reservar en este horario.",
+      remove: "Quitar bloqueo",
+      removeTitle: "¿Quitar este bloqueo?",
+      removeBody: "El horario quedará disponible para reservas otra vez.",
+      removed: "Bloqueo quitado",
+    },
     location: "Local",
     noAppointments: "No hay citas en estas fechas.",
     startTitle: "Configura tu negocio para recibir reservas",
@@ -1945,6 +1988,17 @@ export const es = {
       "Lo reintentamos cada hora. Revisa que tu cuenta de Mercado Pago tenga saldo disponible.",
   },
   services: {
+    assignmentLabel: "A quién se le asigna la cita",
+    assignments: { balanced: "Equilibrada", priority: "Por prioridad" },
+    assignmentHints: {
+      balanced:
+        "Cuando reservan sin elegir profesional, la recibe quien tenga menos citas de este servicio. Si van iguales, quien lleve más tiempo sin recibir una.",
+      priority:
+        "Cuando reservan sin elegir profesional, la recibe la primera persona de la lista. Si está ocupada, la siguiente.",
+    },
+    priorityOrder: "Orden de prioridad",
+    moveUp: "Subir a {{name}}",
+    moveDown: "Bajar a {{name}}",
     bufferBefore: "Margen antes",
     bufferAfter: "Margen después",
     bufferHint:
@@ -2004,6 +2058,11 @@ export const es = {
       "Dejará de aparecer en tu página de reservas. Las citas ya reservadas se mantienen.",
   },
   professionals: {
+    account: "Cuenta vinculada",
+    accountNone: "Ninguna",
+    accountHint:
+      "Si esta persona es dueña o administradora, elige su cuenta: sigue viendo todo el negocio y además recibe citas con su propio Google Calendar.",
+    accountTheirs: "Entra con su propio usuario de profesional. Se cambia en Usuarios.",
     addPhoto: "Subir foto",
     changePhoto: "Cambiar foto",
     removePhoto: "Quitar foto",
@@ -2523,6 +2582,10 @@ export const es = {
     customer_not_found: "Ese cliente ya no existe.",
     customer_exists: "Ya tienes un cliente con ese email.",
     closure_exists: "Esas fechas ya tienen un cierre.",
+    time_block_not_found: "Ese bloqueo ya no existe.",
+    end_end_before_start: "La hora final debe ser después de la inicial.",
+    linkedUserId_profile_taken: "Este profesional ya entra con su propio usuario.",
+    linkedUserId_invalid_value: "Esa cuenta ya no administra este negocio.",
     endDate_end_before_start: "El último día va antes que el primero.",
     endDate_too_long: "Un cierre puede durar hasta un año.",
     invalid_color: "Usa un color como #0f766e.",

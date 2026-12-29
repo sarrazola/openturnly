@@ -23,6 +23,7 @@ import { saleRoutes } from "./sales.ts";
 import { serviceRoutes } from "./services.ts";
 import { stockRoutes } from "./stock.ts";
 import { surveyRoutes } from "./surveys.ts";
+import { timeBlockRoutes } from "./time-blocks.ts";
 
 /**
  * What a professional may call: their own agenda (the appointment routes narrow it to
@@ -39,6 +40,10 @@ const PROFESSIONAL_ROUTES: [string, RegExp][] = [
   ["GET", /^\/professionals$/],
   ["GET", /^\/hours$/],
   ["GET", /^\/locations$/],
+  // Their own time off the agenda (the routes keep them to it).
+  ["GET", /^\/time-blocks$/],
+  ["POST", /^\/time-blocks$/],
+  ["DELETE", /^\/time-blocks\/[^/]+$/],
 ];
 
 /**
@@ -74,6 +79,7 @@ export function businessScopedRoutes(deps: Deps) {
     .route("/booking-links", bookingLinkRoutes(deps))
     .route("/professionals", professionalRoutes(deps))
     .route("/appointments", appointmentRoutes(deps))
+    .route("/time-blocks", timeBlockRoutes(deps))
     .route("/customers", customerRoutes(deps))
     .route("/sales", saleRoutes(deps))
     .route("/cash", cashRoutes(deps))

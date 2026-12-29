@@ -256,3 +256,96 @@ describe("professionals", () => {
     expect((await pro.get(`${base}/access`)).status).toBe(403);
   });
 });
+
+describe("an owner or admin who takes appointments", () => {
+  it("is linked to a professional and keeps seeing everything", async () => {
+    const { app, owner, business, base, juan, pepe } = await shopWithTeam();
+    const me = (await owner.get("/api/me")).body.user;
+    const linked = await owner.patch(`${base}/professionals/${juan.id}`, { linkedUserId: me.id });
+    expect(linked.status).toBe(200);
+    const view = (await owner.get(`/api/businesses/${business.id}`)).body.business;
+    expect(view.access).toEqual({ role: "owner", resourceId: juan.id });
+    expect((await owner.get("/api/businesses")).body.businesses[0].access.resourceId).toBe(juan.id);
+    const list = (await owner.get(`${base}/professionals`)).body;
+    expect(list.professionals.map((row: { linkedUserId: string }) => row.linkedUserId)).toEqual([
+      me.id,
+      null,
+    ]);
+    expect(list.accounts).toEqual([
+      { userId: me.id, name: me.name, email: me.email, role: "owner" },
+    ]);
+    // It isn't a membership: they don't show up as someone who was given access.
+    expect((await owner.get(`${base}/access`)).body.members).toEqual([]);
+
+    // One profile each: choosing another one leaves the first.
+    await owner.patch(`${base}/professionals/${pepe.id}`, { linkedUserId: me.id });
+    expect(
+      (await owner.get(`${base}/professionals`)).body.professionals.map(
+        (row: { linkedUserId: string }) => row.linkedUserId,
+      ),
+    ).toEqual([null, me.id]);
+
+    // An admin of the business can't touch the owner through that link.
+    await owner.post(`${base}/members`, {
+      name: "Ana",
+      email: "ana@example.com",
+      password: "ana-password-1",
+      role: "admin",
+    });
+    const ana = (await signIn(app, "ana@example.com", "ana-password-1")).client;
+    expect(
+      (await ana.put(`${base}/members/${me.id}/password`, { password: "taken-over-1" })).status,
+    ).toBe(404);
+    expect((await ana.patch(`${base}/members/${me.id}`, { role: "admin" })).status).toBe(404);
+    await ana.delete(`${base}/members/${me.id}`);
+    expect((await owner.get(`/api/businesses/${business.id}`)).body.business.access).toEqual({
+      role: "owner",
+      resourceId: pepe.id,
+    });
+
+    await owner.patch(`${base}/professionals/${pepe.id}`, { linkedUserId: null });
+    expect(
+      (await owner.get(`/api/businesses/${business.id}`)).body.business.access.resourceId,
+    ).toBeNull();
+  });
+
+  it("refuses strangers, and profiles that are someone's access", async () => {
+    const { app, owner, base, juan, pepe } = await shopWithTeam();
+    const me = (await owner.get("/api/me")).body.user;
+    await owner.post(`${base}/members`, {
+      name: "Juan",
+      email: "juan@example.com",
+      password: "juan-password-1",
+      role: "professional",
+      resourceId: juan.id,
+    });
+    const taken = await owner.patch(`${base}/professionals/${juan.id}`, { linkedUserId: me.id });
+    expect(taken.body.error.fields).toEqual({ linkedUserId: "profile_taken" });
+    const { accounts, professionals } = (await owner.get(`${base}/professionals`)).body;
+    const juanId = professionals[0].linkedUserId;
+    expect(accounts.find((row: { userId: string }) => row.userId === juanId).role).toBe(
+      "professional",
+    );
+    for (const linkedUserId of ["nobody", juanId]) {
+      const res = await owner.patch(`${base}/professionals/${pepe.id}`, { linkedUserId });
+      expect(res.body.error.fields).toEqual({ linkedUserId: "invalid_value" });
+    }
+
+    // Nor can a linked profile be given to a new professional's access.
+    await owner.patch(`${base}/professionals/${pepe.id}`, { linkedUserId: me.id });
+    const other = await owner.post(`${base}/members`, {
+      name: "Pepe",
+      email: "pepe@example.com",
+      password: "pepe-password-1",
+      role: "professional",
+      resourceId: pepe.id,
+    });
+    expect(other.body.error.fields).toEqual({ resourceId: "profile_taken" });
+
+    // Professionals don't see who has an account.
+    const juanClient = (await signIn(app, "juan@example.com", "juan-password-1")).client;
+    const seen = (await juanClient.get(`${base}/professionals`)).body;
+    expect(seen.accounts).toEqual([]);
+    expect(seen.professionals[1].linkedUserId).toBeNull();
+  });
+});

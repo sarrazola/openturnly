@@ -37,6 +37,7 @@ import {
   services,
 } from "../db/schema.ts";
 import { bearerToken, findApiKey } from "../lib/api-keys.ts";
+import { assignProfessional } from "../lib/assignment.ts";
 import { clientIp, networkKey } from "../lib/client-ip.ts";
 import { newBookingCode } from "../lib/codes.ts";
 import { matchCustomer, saveBookingCustomer } from "../lib/customers.ts";
@@ -45,7 +46,7 @@ import { businessCountry } from "../lib/holidays.ts";
 import { type AppEnv, apiError, type Deps, parseBody, validateWith } from "../lib/http.ts";
 import { findImage, imageUrls, photoUrls } from "../lib/images.ts";
 import { listLocations, resolveLocation } from "../lib/locations.ts";
-import { bookingRules, loadSchedules, pickLeastBusy } from "../lib/schedules.ts";
+import { bookingRules, loadSchedules } from "../lib/schedules.ts";
 
 /** Longest range the booking calendar can ask for at once. */
 const MAX_AVAILABILITY_DAYS = 62;
@@ -422,8 +423,11 @@ export function publicRoutes({
           resourceId || null,
           from,
           to,
-          undefined,
-          service.mode === "online" ? await calendar.meetingHosts(business.id) : undefined,
+          {
+            onlyResources:
+              service.mode === "online" ? await calendar.meetingHosts(business.id) : undefined,
+            outsideBusy: await calendar.busyTimes(business, from, to),
+          },
         );
         const slots = slotsBetween(
           from,
@@ -488,6 +492,10 @@ export function publicRoutes({
         const endsAt = startsAt + service.durationMin * 60_000;
         const hosts =
           service.mode === "online" ? await calendar.meetingHosts(business.id) : undefined;
+        // Read before the transaction: Google mustn't hold up the business's booking queue.
+        const outsideBusy = await calendar.busyTimes(business, input.date, input.date, {
+          fresh: true,
+        });
         // An AI agent books for the customer and has no way to send them to pay.
         const takesPayment =
           !key && service.paymentMode !== "none" && (await payments.accepting(business.id));
@@ -563,8 +571,7 @@ export function publicRoutes({
             input.resourceId,
             input.date,
             input.date,
-            undefined,
-            hosts,
+            { onlyResources: hosts, outsideBusy },
           );
           // A time hidden to look busier can't be booked either.
           const slot = visibleSlots(
@@ -575,7 +582,7 @@ export function publicRoutes({
           ).find((candidate) => candidate.time === input.time);
           if (!slot) throw apiError(409, "slot_taken");
 
-          const resourceId = pickLeastBusy(slot.resourceIds, schedules, slot.start);
+          const resourceId = await assignProfessional(tx, service, slot.resourceIds);
           const [resource] = resourceId
             ? await tx
                 .select({ name: resources.name })

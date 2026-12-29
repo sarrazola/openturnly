@@ -13,6 +13,7 @@ import type {
   ProductUnit,
   SaleItemKind,
   SalePaymentMethod,
+  ServiceAssignment,
   ServiceMode,
   ServicePaymentMode,
   StockMovementKind,
@@ -69,7 +70,10 @@ export type User = { id: string; name: string; email: string; role: "owner" | "m
 /** How the signed-in user works in a business. */
 export type BusinessAccess = {
   role: "owner" | "admin" | "professional";
-  /** For professionals: their own profile, whose agenda they see. */
+  /**
+   * The professional they are: for professionals, the only agenda they see; for owners and
+   * admins who take appointments too, which one is theirs.
+   */
   resourceId: string | null;
 };
 
@@ -137,6 +141,9 @@ export type Service = {
   /** Minutes the professional keeps free before and after it. */
   bufferBeforeMin: number;
   bufferAfterMin: number;
+  /** Who gets a booking made with anyone, and with "priority", in which order. */
+  assignment: ServiceAssignment;
+  assignmentOrder: string[];
   /** On the main booking page; otherwise only through the booking links that offer it. */
   listed: boolean;
   active: boolean;
@@ -159,6 +166,16 @@ export type Professional = {
   productCommission: number;
   /** Most appointments a day on the booking page; null: the business's limit. */
   maxDailyAppointments: number | null;
+  /** Who signs in as them (an account of the team, below); null for nobody. */
+  linkedUserId: string | null;
+};
+
+/** Someone who can sign in to the business. */
+export type TeamAccount = {
+  userId: string;
+  name: string;
+  email: string;
+  role: BusinessAccess["role"];
 };
 
 /** A place the business works from, with what it offers and who works there. */
@@ -185,6 +202,16 @@ export type Closure = {
   locationId: string | null;
   resourceId: string | null;
   note: string | null;
+};
+
+/** Part of a day without bookings: a professional's, or with none, everyone's. */
+export type TimeBlock = {
+  id: string;
+  resourceId: string | null;
+  resourceName: string | null;
+  startsAt: string;
+  endsAt: string;
+  reason: string | null;
 };
 
 /** Booking page, the business's own people, or an AI agent through MCP. */
@@ -307,8 +334,12 @@ export type BookingLink = {
 export type CalendarOverview = {
   /** Whether this install can connect calendars at all. */
   available: boolean;
+  /** Where appointments go once connected: a calendar per business, or the main one. */
+  access: "separate" | "primary";
   connection: {
     provider: "google";
+    /** What this person granted; less than `access` until they connect again. */
+    access: "separate" | "primary";
     email: string | null;
     /** "disconnected": Google stopped accepting the access; it takes connecting again. */
     status: "connected" | "disconnected";
@@ -321,6 +352,10 @@ export type CalendarOverview = {
     enabled: boolean;
     /** Owners and admins: whose appointments; null: everyone's. */
     resourceIds: string[] | null;
+    /** The professional they are there; their own appointments always go. */
+    ownResourceId: string | null;
+    /** With the main calendar: whether its busy hours aren't offered. */
+    blocksTimes: boolean;
     /** Appointments Google hasn't taken yet. */
     failing: number;
     /** Owners and admins: who they can choose from. */
