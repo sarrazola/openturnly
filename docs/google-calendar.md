@@ -5,11 +5,11 @@ in their Google Calendar, and online services get a Google Meet video call when 
 
 The install chooses where appointments go, with `GOOGLE_CALENDAR_ACCESS`:
 
-|                          | `separate` (default)                     | `primary`                                       |
-| ------------------------ | ---------------------------------------- | ----------------------------------------------- |
-| Appointments go to       | a calendar named after each business     | the person's main calendar                      |
-| Reads the person's events | never                                    | only to know which hours are taken              |
-| Google's permission      | `calendar.app.created` (non-sensitive)   | `calendar.events.owned` (sensitive, see below)  |
+|                           | `separate` (default)                   | `primary`                                      |
+| ------------------------- | -------------------------------------- | ---------------------------------------------- |
+| Appointments go to        | a calendar named after each business   | the person's main calendar                     |
+| Reads the person's events | never                                  | only to know which hours are taken             |
+| Google's permission       | `calendar.app.created` (non-sensitive) | `calendar.events.owned` (sensitive, see below) |
 
 OpenTurnly is the source of truth either way: changes made in Google to the events it writes
 aren't brought back.
