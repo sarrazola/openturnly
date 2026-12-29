@@ -937,6 +937,9 @@ export const es = {
     ownAndSome_one: "Tus citas y las de {{count}} profesional más",
     ownAndSome_other: "Tus citas y las de {{count}} profesionales más",
     mineOption: "Las mías y las de…",
+    profile: "¿Atiendes citas en este negocio?",
+    profileNone: "No, solo lo administro",
+    profileOption: "Sí, soy {{name}}",
     pitch:
       "Conecta tu cuenta de Google y cada cita que agenden contigo queda en tu calendario. Los servicios en línea crean su videollamada de Google Meet.",
     connect: "Conectar Google Calendar",

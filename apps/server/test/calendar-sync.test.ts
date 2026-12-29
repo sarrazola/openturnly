@@ -721,6 +721,63 @@ describe("the main calendar", () => {
     expect(await free(pablo.id)).toEqual(["10:00", "10:30", "11:00", "11:30", "12:00"]);
   });
 
+  it("asks owners and admins which professional they are, business by business", async () => {
+    const { app, owner, google, base, business, online, pablo, juan, book } =
+      await mainCalendarShop();
+    const profile = (resourceId: string | null, client = owner) =>
+      client.put("/api/me/calendar/profile", { businessId: business.id, resourceId });
+    const place = (res: { body: { businesses: unknown[] } }) => res.body.businesses[0];
+    // How Pablo is set up as a professional isn't touched.
+    await owner.patch(`${base}/professionals/${pablo.id}`, {
+      linkedUserId: null,
+      serviceCommission: 40,
+    });
+    await connect(owner, "code-owner");
+    expect(place(await owner.get("/api/me/calendar"))).toMatchObject({
+      enabled: false,
+      ownResourceId: null,
+      professionals: [
+        { id: pablo.id, taken: false },
+        { id: juan.id, taken: true },
+      ],
+    });
+
+    // Saying who they are turns their own appointments on.
+    expect(place(await profile(pablo.id))).toMatchObject({
+      enabled: true,
+      ownResourceId: pablo.id,
+      resourceIds: [],
+    });
+    const team = (await owner.get(`${base}/professionals`)).body.professionals;
+    expect(team[0]).toMatchObject({ id: pablo.id, serviceCommission: 40 });
+    expect((await book(online.id, "09:00", pablo.id)).status).toBe(201);
+    expect(google.events.size).toBe(1);
+
+    // Not anymore: what was sent goes, and the business is off.
+    expect(place(await profile(null))).toMatchObject({ enabled: false, ownResourceId: null });
+    expect(google.events.size).toBe(0);
+
+    // Not someone else, nor someone who isn't there, nor for professionals.
+    const taken = await profile(juan.id);
+    expect(taken.status).toBe(409);
+    expect(taken.body.error.fields).toEqual({ resourceId: "profile_taken" });
+    expect((await profile("nobody")).status).toBe(404);
+    const colleague = await signIn(app, "juan@example.com", "juan-password-1");
+    expect((await profile(pablo.id, colleague)).status).toBe(403);
+
+    // Another admin can't take it from them either.
+    await profile(pablo.id);
+    await owner.post(`${base}/members`, {
+      name: "Ana",
+      email: "ana@example.com",
+      password: "ana-password-1",
+      role: "admin",
+    });
+    const ana = await signIn(app, "ana@example.com", "ana-password-1");
+    expect((await profile(pablo.id, ana)).status).toBe(409);
+    expect(place(await owner.get("/api/me/calendar"))).toMatchObject({ ownResourceId: pablo.id });
+  });
+
   it("moves what's to come when someone with separate calendars connects again", async () => {
     const { owner, google, askFor, online, pablo, book } = await mainCalendarShop("separate");
     await connect(owner, "code-owner");

@@ -1,4 +1,4 @@
-import type { CalendarTargetInput } from "@openturnly/core";
+import type { CalendarTargetInput, OwnProfileInput } from "@openturnly/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type CalendarOverview } from "./api.ts";
 
@@ -21,6 +21,15 @@ export function useCalendarMutations() {
       mutationFn: (body: CalendarTargetInput) =>
         api<CalendarOverview>("/api/me/calendar", { method: "PATCH", body }),
       onSuccess: store,
+    }),
+    setProfile: useMutation({
+      mutationFn: (body: OwnProfileInput) =>
+        api<CalendarOverview>("/api/me/calendar/profile", { method: "PUT", body }),
+      onSuccess: (overview: CalendarOverview) => {
+        store(overview);
+        // The agenda and the team show who the person is.
+        queryClient.invalidateQueries({ queryKey: ["businesses"] });
+      },
     }),
     disconnect: useMutation({
       mutationFn: ({ keepCalendars }: { keepCalendars: boolean }) =>

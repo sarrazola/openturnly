@@ -20,8 +20,9 @@ aren't brought back.
   Once connected, each business the person works in has a switch:
   - a **professional** gets their own appointments;
   - an **owner or admin** gets the whole team's appointments, or only the professionals they
-    choose. When they take appointments too (**Professionals → Linked account**), they get
-    their own, and add other people's if they want.
+    choose. When they take appointments too, they say which professional they are right there
+    (or in **Professionals → Linked account**): they get their own, and add other people's if
+    they want.
 - With separate calendars, OpenTurnly creates one calendar per business, named after the business (and renamed
   with it), in the business's time zone. It can be hidden or recoloured like any other calendar.
 - Each event is titled with the customer's name and the service. Its description has the

@@ -1,7 +1,8 @@
-import { calendarTargetSchema } from "@openturnly/core";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { calendarTargetSchema, ownProfileSchema } from "@openturnly/core";
+import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { Hono } from "hono";
-import { businesses, resources } from "../db/schema.ts";
+import { businesses, businessMembers, resources } from "../db/schema.ts";
+import { findManagedBusiness } from "../lib/access.ts";
 import {
   consentUrl,
   exchangeCode,
@@ -11,6 +12,8 @@ import {
   signState,
 } from "../lib/google-calendar.ts";
 import { type AppEnv, apiError, type Deps, parseBody, requireUser } from "../lib/http.ts";
+import { setLinkedUser } from "../lib/linked-profile.ts";
+import type { Queryable } from "../lib/schedules.ts";
 
 const DEFAULT_RETURN = "/admin/account";
 
@@ -24,6 +27,21 @@ function safeReturn(path: string | undefined) {
 
 /** The person's connected calendar: what it is, and which businesses go to it. */
 export function calendarAccountRoutes({ db, calendar }: Deps) {
+  /** The professionals of these businesses that other people are. */
+  const othersProfiles = async (tx: Queryable, userId: string, businessIds: string[]) => {
+    const rows = await tx
+      .select({ resourceId: businessMembers.resourceId })
+      .from(businessMembers)
+      .where(
+        and(
+          inArray(businessMembers.businessId, businessIds),
+          ne(businessMembers.userId, userId),
+          isNotNull(businessMembers.resourceId),
+        ),
+      );
+    return rows.map((row) => row.resourceId);
+  };
+
   const overview = async (userId: string) => {
     const view = await calendar.overview(userId);
     const ids = view.businesses.map((place) => place.businessId);
@@ -46,6 +64,8 @@ export function calendarAccountRoutes({ db, calendar }: Deps) {
             .where(and(inArray(resources.businessId, managed), eq(resources.active, true)))
             .orderBy(asc(resources.position), asc(resources.name))
         : [];
+    // Professionals who are someone else can't be this person.
+    const taken = new Set(managed.length > 0 ? await othersProfiles(db, userId, managed) : []);
     return {
       available: calendar.available,
       // What connecting gives now: someone connected with less has to connect again to get it.
@@ -66,7 +86,7 @@ export function calendarAccountRoutes({ db, calendar }: Deps) {
               ? []
               : team
                   .filter((member) => member.businessId === place.businessId)
-                  .map(({ id, name }) => ({ id, name })),
+                  .map(({ id, name }) => ({ id, name, taken: taken.has(id) })),
         }))
         .sort((a, b) => a.name.localeCompare(b.name)),
     };
@@ -83,6 +103,39 @@ export function calendarAccountRoutes({ db, calendar }: Deps) {
         const result = await calendar.setTarget(user.id, input);
         if (result === "not_connected") throw apiError(409, "calendar_not_connected");
         if (result === "business_not_found") throw apiError(404, "business_not_found");
+        return c.json(await overview(user.id));
+      })
+
+      /** Which professional an owner or admin is in one of their businesses; null: nobody. */
+      .put("/profile", async (c) => {
+        const user = requireUser(c);
+        const { businessId: id, resourceId } = await parseBody(c, ownProfileSchema);
+        const { id: businessId } = await findManagedBusiness(db, user, id);
+        await db.transaction(async (tx) => {
+          if (resourceId === null) {
+            await tx
+              .update(businessMembers)
+              .set({ resourceId: null })
+              .where(
+                and(
+                  eq(businessMembers.businessId, businessId),
+                  eq(businessMembers.userId, user.id),
+                ),
+              );
+            return;
+          }
+          const [professional] = await tx
+            .select({ id: resources.id })
+            .from(resources)
+            .where(and(eq(resources.businessId, businessId), eq(resources.id, resourceId)));
+          if (!professional) throw apiError(404, "professional_not_found");
+          // From here nobody takes a profile that's already someone else's.
+          if ((await othersProfiles(tx, user.id, [businessId])).includes(resourceId)) {
+            throw apiError(409, "profile_taken", { resourceId: "profile_taken" });
+          }
+          await setLinkedUser(tx, businessId, resourceId, user.id);
+        });
+        await calendar.memberChanged(businessId, user.id);
         return c.json(await overview(user.id));
       })
 

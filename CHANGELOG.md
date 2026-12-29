@@ -6,6 +6,18 @@ All notable changes to OpenTurnly are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Do you take appointments here?**: owners and admins say which professional they are in each
+  business from **My account → Google Calendar**, without going through **Professionals**.
+
+### Fixed
+
+- Turning a business on in **My account → Google Calendar** highlighted "Whole team" for someone
+  who gets only their own appointments.
+- An owner or admin who stops being a professional no longer keeps a business turned on that
+  sends them nothing.
+
 ## [1.6.0] - 2026-12-28
 
 Appointments reach each person's Google Calendar, services can happen on Google Meet, and a

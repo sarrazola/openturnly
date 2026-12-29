@@ -935,6 +935,9 @@ export const en: Messages<typeof es> = {
     ownAndSome_one: "Yours and {{count}} more professional's appointments",
     ownAndSome_other: "Yours and {{count}} more professionals' appointments",
     mineOption: "Mine and…",
+    profile: "Do you take appointments at this business?",
+    profileNone: "No, I only manage it",
+    profileOption: "Yes, I'm {{name}}",
     pitch:
       "Connect your Google account and every appointment booked with you lands in your calendar. Online services get their Google Meet video call.",
     connect: "Connect Google Calendar",

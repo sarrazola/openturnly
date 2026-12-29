@@ -1,11 +1,11 @@
 import { CalendarCheck, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
 import { Checklist } from "../../components/checklist.tsx";
 import { Modal, SettingsCard, Switch, Toggle } from "../../components/controls.tsx";
 import { toast } from "../../components/toast.tsx";
-import { Alert, Badge, Button } from "../../components/ui.tsx";
+import { Alert, Badge, Button, Select } from "../../components/ui.tsx";
 import type { CalendarOverview } from "../../lib/api.ts";
 import { connectGoogleCalendar, useCalendar, useCalendarMutations } from "../../lib/calendar.ts";
 import { errorMessage } from "../../lib/forms.ts";
@@ -30,7 +30,7 @@ const OUTCOMES = [
 export function CalendarConnectionCard() {
   const { t } = useTranslation();
   const calendar = useCalendar();
-  const { setTarget, disconnect } = useCalendarMutations();
+  const { setTarget, setProfile, disconnect } = useCalendarMutations();
   const [params, setParams] = useSearchParams();
   const [leaving, setLeaving] = useState(false);
 
@@ -122,7 +122,13 @@ export function CalendarConnectionCard() {
               key={place.id}
               place={place}
               onChange={save}
-              busy={setTarget.isPending}
+              onProfile={(resourceId) =>
+                setProfile.mutate(
+                  { businessId: place.id, resourceId },
+                  { onError: (error) => toast.error(errorMessage(t, error)) },
+                )
+              }
+              busy={setTarget.isPending || setProfile.isPending}
               inMain={access === "primary"}
             />
           ))}
@@ -175,10 +181,14 @@ export function CalendarConnectionCard() {
   );
 }
 
-/** One business: on or off and, for owners and admins, whose appointments go there. */
+/**
+ * One business: on or off and, for owners and admins, whether they take appointments there
+ * and whose go to their calendar.
+ */
 function BusinessRow({
   place,
   onChange,
+  onProfile,
   busy,
   inMain,
 }: {
@@ -189,18 +199,24 @@ function BusinessRow({
     resourceIds?: string[] | null;
     blocksTimes?: boolean;
   }) => void;
+  onProfile: (resourceId: string | null) => void;
   busy: boolean;
   /** Appointments go to the person's main calendar, not one apart. */
   inMain: boolean;
 }) {
   const { t } = useTranslation();
   const chooses = place.role !== "professional" && place.professionals.length > 0;
-  const [picking, setPicking] = useState(place.resourceIds !== null);
+  const profileId = useId();
+  // What's saved decides which option shows; opening the list to choose saves nothing yet.
+  const [opened, setOpened] = useState(false);
+  const picking = place.resourceIds !== null || opened;
   const everyone = place.professionals.map((member) => member.id);
   // Their own always go, so only the others can be ticked.
   const own = place.ownResourceId;
   const others = place.professionals.filter((member) => member.id !== own);
   const picked = (place.resourceIds ?? everyone).filter((id) => id !== own);
+  // An inactive professional of theirs isn't listed: that link is changed in Professionals.
+  const asksProfile = chooses && (own === null || everyone.includes(own));
   // Whose busy hours count: who takes appointments, or hosts a business without a team.
   const takesTime = own !== null || (place.role !== "professional" && everyone.length === 0);
 
@@ -239,6 +255,30 @@ function BusinessRow({
         </div>
       </div>
 
+      {asksProfile && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <label htmlFor={profileId} className="text-[13px] text-zinc-700">
+            {t("calendarSync.profile")}
+          </label>
+          <Select
+            id={profileId}
+            className="w-full sm:w-64"
+            value={own ?? ""}
+            disabled={busy}
+            onChange={(event) => onProfile(event.target.value || null)}
+          >
+            <option value="">{t("calendarSync.profileNone")}</option>
+            {place.professionals
+              .filter((member) => !member.taken)
+              .map((member) => (
+                <option key={member.id} value={member.id}>
+                  {t("calendarSync.profileOption", { name: member.name })}
+                </option>
+              ))}
+          </Select>
+        </div>
+      )}
+
       {place.enabled && chooses && (
         <div className="space-y-2">
           <div className="flex flex-wrap gap-2 text-[13px]">
@@ -246,7 +286,7 @@ function BusinessRow({
               size="sm"
               variant={picking ? "ghost" : "secondary"}
               onClick={() => {
-                setPicking(false);
+                setOpened(false);
                 if (place.resourceIds !== null) {
                   onChange({ businessId: place.id, enabled: true, resourceIds: null });
                 }
@@ -258,11 +298,10 @@ function BusinessRow({
               size="sm"
               variant={picking ? "secondary" : "ghost"}
               onClick={() => {
-                setPicking(true);
                 // With a profile of their own, that's just theirs until they tick someone.
                 if (own && place.resourceIds === null) {
                   onChange({ businessId: place.id, enabled: true, resourceIds: [] });
-                }
+                } else setOpened(true);
               }}
             >
               {own ? t("calendarSync.mineOption") : t("calendarSync.someOption")}

@@ -358,8 +358,8 @@ export type CalendarOverview = {
     blocksTimes: boolean;
     /** Appointments Google hasn't taken yet. */
     failing: number;
-    /** Owners and admins: who they can choose from. */
-    professionals: { id: string; name: string }[];
+    /** Owners and admins: who they can choose from. `taken`: that's someone else. */
+    professionals: { id: string; name: string; taken: boolean }[];
   }[];
 };
 

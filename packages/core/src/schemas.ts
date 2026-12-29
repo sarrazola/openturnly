@@ -1445,6 +1445,13 @@ export const calendarTargetSchema = z.object({
 });
 export type CalendarTargetInput = z.input<typeof calendarTargetSchema>;
 
+/** "Do you take appointments here?": which professional an owner or admin is; null: nobody. */
+export const ownProfileSchema = z.object({
+  businessId: z.string().min(1),
+  resourceId: z.string().min(1).nullable(),
+});
+export type OwnProfileInput = z.input<typeof ownProfileSchema>;
+
 /**
  * The guided tours of the admin: "welcome" walks through every section the first time, and
  * each section has a short one for the first visit. Each is shown once per person.

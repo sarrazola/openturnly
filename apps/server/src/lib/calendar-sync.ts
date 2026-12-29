@@ -1262,7 +1262,12 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
         if (!target) return;
         const [watcher] = await watchersOf(businessId, target.id);
         if (!watcher) return;
-        if (!watcher.role) await dropTarget(watcher, { deleteCalendar: true });
+        // Someone who only got their own appointments and is no longer a professional gets none.
+        const none =
+          watcher.role !== "professional" &&
+          watcher.resourceId === null &&
+          target.resourceIds?.length === 0;
+        if (!watcher.role || none) await dropTarget(watcher, { deleteCalendar: true });
         else await refreshTarget(target);
       } catch (error) {
         console.error("calendar: could not follow a change of access", error);
