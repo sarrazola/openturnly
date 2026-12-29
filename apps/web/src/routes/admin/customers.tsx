@@ -5,6 +5,7 @@ import {
   GENDERS,
   type Gender,
   instantToZoned,
+  normalizePhone,
 } from "@openturnly/core";
 import { CalendarDays, ChevronDown, Contact, Merge } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
@@ -43,6 +44,13 @@ import { CustomersActions } from "./customer-import.tsx";
 
 function initials(customer: { firstName: string; lastName: string }) {
   return `${customer.firstName.charAt(0)}${customer.lastName.charAt(0)}`.toUpperCase();
+}
+
+/** A number written with spaces, or in another form of the same number, finds its customer. */
+function matchesPhone(phone: string | null, query: string) {
+  if (!phone || !/^[\d\s()+.-]+$/.test(query)) return false;
+  const digits = query.replace(/\D/g, "");
+  return (digits.length >= 3 && phone.includes(digits)) || normalizePhone(query) === phone;
 }
 
 /** "24 oct 2026, 09:00" in the business's time zone. */
@@ -196,7 +204,8 @@ export function CustomersPage() {
             matches={(customer, query) =>
               searchable(
                 `${customer.firstName} ${customer.lastName} ${customer.email ?? ""} ${customer.phone ?? ""}`,
-              ).includes(searchable(query.replace(/\s+/g, " ")))
+              ).includes(searchable(query.replace(/\s+/g, " "))) ||
+              matchesPhone(customer.phone, query)
             }
             empty={t("customers.emptyTitle")}
             pageSize={15}

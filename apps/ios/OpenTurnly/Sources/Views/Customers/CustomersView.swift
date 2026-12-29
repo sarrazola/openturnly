@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Everyone who books with the business, A to Z, searchable as you type.
+/// Everyone who books with the business, the newest first, searchable as you type.
 ///
-/// The server sends the whole list at once (no paging), so it is filtered on
-/// the phone; the list draws rows lazily as the person scrolls.
+/// The server sends the whole list at once (no paging) in that order, so it is
+/// filtered on the phone; the list draws rows lazily as the person scrolls.
 struct CustomersView: View {
     @Environment(Workspace.self) private var workspace
     @State private var customers: [CustomerSummary] = []
@@ -38,20 +38,12 @@ struct CustomersView: View {
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(Theme.muted)
                     .listRowSeparator(.hidden)
-                ForEach(CustomerRules.sections(list, name: \.fullName), id: \.key) { section in
-                    Section {
-                        ForEach(section.items) { customer in
-                            row(customer)
-                        }
-                    } header: {
-                        Text(section.key)
-                    }
-                    .modifier(SectionIndex(label: section.key))
+                ForEach(list) { customer in
+                    row(customer)
                 }
             }
         }
         .listStyle(.plain)
-        .modifier(SectionIndexVisible())
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L.Customers.search)
         .navigationTitle(L.Customers.title)
         .navigationDestination(item: $opened) { customer in
@@ -123,29 +115,6 @@ struct CustomersView: View {
             self.error = error
         }
         loaded = true
-    }
-}
-
-/// The letter a section shows in the list's side index, where the system has one.
-private struct SectionIndex: ViewModifier {
-    let label: String
-
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.sectionIndexLabel(Text(label))
-        } else {
-            content
-        }
-    }
-}
-
-private struct SectionIndexVisible: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.listSectionIndexVisibility(.visible)
-        } else {
-            content
-        }
     }
 }
 

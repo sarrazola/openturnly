@@ -89,26 +89,8 @@ enum SalesRules {
     }
 }
 
-/// The customers list and a customer's numbers.
+/// A customer's numbers.
 enum CustomerRules {
-    /// The section a customer goes in: the first letter of the first name without
-    /// accents, or «#».
-    static func sectionKey(_ name: String) -> String {
-        guard let first = TextRules.folded(name.trimmingCharacters(in: .whitespaces)).uppercased().first,
-              first.isASCII, first.isLetter else { return "#" }
-        return String(first)
-    }
-
-    /// A–Z sections, «#» last, people sorted by name inside each.
-    static func sections<T>(_ people: [T], name: (T) -> String) -> [(key: String, items: [T])] {
-        let grouped = Dictionary(grouping: people) { sectionKey(name($0)) }
-        return grouped.keys
-            .sorted { ($0 == "#" ? 1 : 0, $0) < ($1 == "#" ? 1 : 0, $1) }
-            .map { key in
-                (key, (grouped[key] ?? []).sorted { TextRules.folded(name($0)) < TextRules.folded(name($1)) })
-            }
-    }
-
     /// The three tiles: visits (confirmed and started), the last of them, and the next one.
     struct Stats: Equatable {
         let visits: Int

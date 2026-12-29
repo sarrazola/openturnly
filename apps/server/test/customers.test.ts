@@ -54,6 +54,23 @@ describe("booking codes", () => {
 });
 
 describe("customers", () => {
+  it("are listed with the newest first", async () => {
+    const { owner, base } = await shopWithBooking();
+    for (const [firstName, phone] of [
+      ["Zoe", "+573007654321"],
+      ["Bruno", "+573007654322"],
+    ]) {
+      const added = await owner.post(`${base}/customers`, { firstName, lastName: "Díaz", phone });
+      expect(added.status).toBe(201);
+    }
+    const names = async (q: string) =>
+      (await owner.get(`${base}/customers${q}`)).body.customers.map(
+        (customer: { firstName: string }) => customer.firstName,
+      );
+    expect(await names("")).toEqual(["Bruno", "Zoe", "Ana"]);
+    expect(await names("?q=díaz")).toEqual(["Bruno", "Zoe"]);
+  });
+
   it("are created by bookings and keep their history", async () => {
     const { owner, base, booking } = await shopWithBooking();
     const list = await owner.get(`${base}/customers`);

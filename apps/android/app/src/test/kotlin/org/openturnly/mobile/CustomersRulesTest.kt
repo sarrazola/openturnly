@@ -75,32 +75,6 @@ class CustomersRulesTest {
         assertEquals("alvaro", Search.fold("ÁLVARO"))
     }
 
-    // A–Z sections
-
-    @Test fun aNameGoesUnderItsFirstLetterWithoutAccents() {
-        assertEquals("A", Search.section("Álvaro Ruiz"))
-        assertEquals("A", Search.section("andrés"))
-        assertEquals("E", Search.section("Émile"))
-        assertEquals("N", Search.section("Ñandú Pérez"))
-        assertEquals("Z", Search.section("  zoe"))
-    }
-
-    @Test fun anythingButALetterGoesUnderHash() {
-        assertEquals("#", Search.section("3 Hermanos"))
-        assertEquals("#", Search.section("+57 300"))
-        assertEquals("#", Search.section(""))
-        assertEquals("#", Search.section("   "))
-        assertEquals("#", Search.section("Ωmega"))
-    }
-
-    @Test fun sectionsReadAToZWithHashLastAndNamesInOrder() {
-        val names = listOf("Bruno", "3 Hermanos", "andrés", "Álvaro", "Camila", "Ana", "#hash")
-        val sections = Search.sections(names) { it }
-        assertEquals(listOf("A", "B", "C", "#"), sections.map { it.first })
-        assertEquals(listOf("Álvaro", "Ana", "andrés"), sections.first().second)
-        assertEquals(listOf("#hash", "3 Hermanos"), sections.last().second)
-    }
-
     // Visits
 
     private val now: Instant = Instant.parse("2026-11-09T15:00:00Z")

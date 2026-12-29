@@ -30,6 +30,7 @@ All notable changes to OpenTurnly are documented here. The format follows
 
 - **Professionals can cancel their own appointments** and mark or undo **No-show** on them, on the
   web and in the apps. Once an appointment is charged, only an owner or admin can cancel it.
+- **Customers** lists the newest first, on the web and in the apps, instead of from A to Z.
 - AI agents send the customer's first and last name apart, in `first_name` and `last_name`; the
   single `name` is gone.
 - **Booking page on phones**: it fills the screen, shows how far along the booking is, shrinks
@@ -56,8 +57,8 @@ All notable changes to OpenTurnly are documented here. The format follows
   followed again, and those cancelled in between are taken out. Copies left before this version
   can't be recognised: delete them in Google.
 - Mexican numbers written with the 1 WhatsApp still shows (+52 1 55 …) were refused, on the
-  booking page and from AI agents. They're read as the same number without it, in the customers'
-  search too.
+  booking page and from AI agents. They're read as the same number without it.
+- Searching **Customers** on the web finds a phone written with spaces, or with that 1.
 - Pasting a whole number, with its country code, into a phone field picks its country instead of
   repeating the code.
 - Turning a business on in **My account → Google Calendar** highlighted "Whole team" for someone

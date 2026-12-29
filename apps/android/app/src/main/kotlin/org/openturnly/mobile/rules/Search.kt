@@ -29,22 +29,4 @@ object Search {
     /** A customer is found by name, email, mobile or document. */
     fun customer(query: String, name: String, email: String?, phone: String?, document: String?): Boolean =
         matches(query, listOf(name, email, phone, document))
-
-    /** «#»: the section of names that don't start with a letter from A to Z. */
-    const val OTHER = "#"
-
-    /** The A–Z section a name goes under: its first letter without accents ("Álvaro" → "A"), «#» otherwise. */
-    fun section(name: String): String {
-        val first = fold(name.trim()).firstOrNull() ?: return OTHER
-        return if (first in 'a'..'z') first.uppercase() else OTHER
-    }
-
-    /**
-     * Groups a list under A–Z sections, then «#» last. Inside a section the
-     * names read alphabetically, accents ignored; equal names keep their order.
-     */
-    fun <T> sections(items: List<T>, name: (T) -> String): List<Pair<String, List<T>>> =
-        items.groupBy { section(name(it)) }
-            .map { (key, group) -> key to group.sortedBy { fold(name(it).trim()) } }
-            .sortedWith(compareBy({ it.first == OTHER }, { it.first }))
 }

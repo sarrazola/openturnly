@@ -334,13 +334,6 @@ final class ParityRulesTests: XCTestCase {
 
     // MARK: §13–14 Customers
 
-    func testCustomerSections() {
-        let names = ["Ángela Ruiz", "andrés Gil", "Bruno Paz", "4 Seasons", "Zoe Díaz", "Ñandú Pérez"]
-        let sections = CustomerRules.sections(names) { $0 }
-        XCTAssertEqual(sections.map(\.key), ["A", "B", "N", "Z", "#"])
-        XCTAssertEqual(sections[0].items, ["andrés Gil", "Ángela Ruiz"])
-    }
-
     func testCustomerStats() {
         func visit(_ id: String, _ start: String, _ status: String = "confirmed") -> CustomerAppointment {
             Fixtures.decode(["id": id, "code": "X", "startsAt": start, "endsAt": start, "status": status, "serviceName": "Corte",

@@ -76,8 +76,8 @@ import org.openturnly.mobile.ui.openUrl
 
 /**
  * Everyone who books with the business (the tab is for admins). The server sends
- * the whole list at once; it is searched on the phone as you type and drawn
- * lazily under A–Z sections.
+ * the whole list at once, the newest first; it is searched on the phone as you
+ * type and drawn lazily as you scroll.
  */
 @Composable
 fun CustomersScreen(model: AppModel) {
@@ -151,18 +151,9 @@ private fun CustomerList(model: AppModel, filtered: List<CustomerSummary>?, list
             }
             filtered.isEmpty() -> LazyColumn(Modifier.fillMaxSize()) { item { EmptyState(Icons.Outlined.SearchOff, Copy.customers.noMatches) } }
             else -> {
-                val sections = remember(filtered) { Search.sections(filtered) { Names.full(it.firstName, it.lastName) } }
                 LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 104.dp)) {
-                    sections.forEach { (letter, people) ->
-                        stickyHeader(key = "h-$letter") {
-                            Text(
-                                letter, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(horizontal = 20.dp, vertical = 6.dp),
-                            )
-                        }
-                        items(people, key = { it.id }) { customer ->
-                            CustomerRow(model, customer, Modifier.animateItem())
-                        }
+                    items(filtered, key = { it.id }) { customer ->
+                        CustomerRow(model, customer, Modifier.animateItem())
                     }
                 }
             }
