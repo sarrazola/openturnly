@@ -25,6 +25,7 @@ import { formatDay } from "../../lib/format.ts";
 import { errorMessage } from "../../lib/forms.ts";
 import { lookupGiftCard } from "../../lib/gift-cards.ts";
 import { useProducts } from "../../lib/inventory.ts";
+import { useMemberships } from "../../lib/memberships.ts";
 import { useDepositMutations, useDeposits, useSaleMutations } from "../../lib/sales.ts";
 import { useBusinessContext } from "./business.tsx";
 
@@ -44,10 +45,12 @@ type Line = {
 };
 type Payment = {
   key: string;
-  method: PaymentMethod | "gift_card";
+  method: PaymentMethod | "gift_card" | "membership";
   amount: number;
   /** For a gift card: which one, its code and what it had left. */
   giftCard?: { id: string; code: string; remaining: number };
+  /** For a membership pass: which one, its name and sessions left. */
+  membership?: { id: string; name: string; sessionsRemaining: number };
 };
 type DiscountCode = { id: string; code: string; percent: number | null; amount: number | null };
 type Tip = { key: string; resourceId: string; amount: number };
@@ -120,7 +123,10 @@ export function CheckoutModal({
   // Deposits the customer left and hasn't used, the appointment's ticked from the start.
   const deposits = useDeposits(business.id, { customerId: customer?.id }, { enabled: !!customer });
   const available = (deposits.data ?? []).filter(
-    (deposit) => deposit.status === "active" && !deposit.appliedSale,
+    (deposit) =>
+      deposit.status === "active" &&
+      !deposit.appliedSale &&
+      (!deposit.onlineTip || deposit.appointmentId === appointment?.id),
   );
   const [usedDeposits, setUsedDeposits] = useState<string[] | null>(null);
   useEffect(() => {
@@ -136,6 +142,11 @@ export function CheckoutModal({
     .filter((deposit) => usedDeposits?.includes(deposit.id))
     .reduce((sum, deposit) => sum + deposit.amount, 0);
 
+  const customerMemberships = useMemberships(
+    business.id,
+    { customerId: customer?.id },
+    { enabled: business.membershipsEnabled && !!customer },
+  );
   const offered = (services.data ?? []).filter(
     (service) => service.active && (!location || location.serviceIds.includes(service.id)),
   );
@@ -157,7 +168,12 @@ export function CheckoutModal({
     );
   }, [discountCode, subtotal]);
   const total = Math.max(0, subtotal - discount);
-  const tipTotal = tips.reduce((sum, tip) => sum + tip.amount, 0);
+  const prepaidTips = available.flatMap((d) =>
+    d.onlineTip && d.professionalId && usedDeposits?.includes(d.id)
+      ? [{ resourceId: d.professionalId, amount: d.onlineTip }]
+      : [],
+  );
+  const tipTotal = [...tips, ...prepaidTips].reduce((sum, tip) => sum + tip.amount, 0);
   const due = total + tipTotal;
   const paid = depositTotal + payments.reduce((sum, payment) => sum + payment.amount, 0);
   const difference = paid - due;
@@ -172,6 +188,88 @@ export function CheckoutModal({
         : current,
     );
   }, [remaining, paymentsEdited]);
+
+  // Match passes in payment order, one per service line, as checkout does on the server.
+  const limits = new Map<string, number[]>();
+  for (const line of lines) {
+    if (line.kind !== "service" || !line.serviceId) continue;
+    const net = line.unitPrice * line.quantity - line.discountAmount;
+    let limit = Math.floor(net / Math.max(1, line.quantity));
+    if (line.appointmentId && appointment) {
+      const credit = available
+        .filter((deposit) => deposit.appointmentId === line.appointmentId)
+        .reduce((sum, deposit) => sum + deposit.amount - (deposit.onlineTip ?? 0), 0);
+      const booked =
+        appointment.priceAmount === null
+          ? limit
+          : appointment.priceAmount - appointment.discountAmount;
+      limit = Math.min(limit, booked) - credit;
+    }
+    if (limit > 0) {
+      const amounts = limits.get(line.serviceId) ?? [];
+      amounts.push(limit);
+      limits.set(line.serviceId, amounts);
+    }
+  }
+  const packs = customerMemberships.data ?? [];
+  let passBalance = total - depositTotal + prepaidTips.reduce((sum, tip) => sum + tip.amount, 0);
+  let invalidPass = false;
+  for (const payment of payments) {
+    if (!payment.membership) continue;
+    const pack = packs.find((item) => item.id === payment.membership?.id);
+    const limit = pack?.serviceId ? limits.get(pack.serviceId)?.shift() : 0;
+    passBalance -= payment.amount;
+    if (
+      !limit ||
+      payment.amount <= 0 ||
+      payment.amount > limit ||
+      passBalance < 0 ||
+      pack?.customerId !== customer?.id ||
+      pack?.state !== "active"
+    ) {
+      invalidPass = true;
+    }
+  }
+  const eligibleMemberships = packs.filter(
+    (pack) =>
+      !invalidPass &&
+      passBalance > 0 &&
+      deposits.isSuccess &&
+      pack.customerId === customer?.id &&
+      pack.state === "active" &&
+      pack.serviceId !== null &&
+      !!limits.get(pack.serviceId)?.length &&
+      !payments.some((payment) => payment.membership?.id === pack.id),
+  );
+  const applyMembership = (pack: (typeof eligibleMemberships)[number]) => {
+    const limit = pack.serviceId ? limits.get(pack.serviceId)?.[0] : 0;
+    const amount = Math.min(limit ?? 0, passBalance);
+    if (amount <= 0) return;
+    setPaymentsEdited(true);
+    setPayments((current) => {
+      const ordinary = current.filter((payment) => !payment.membership && !payment.giftCard);
+      const rest =
+        remaining -
+        amount -
+        current.reduce(
+          (sum, payment) => sum + (payment.membership || payment.giftCard ? payment.amount : 0),
+          0,
+        );
+      return [
+        ...current.map((payment) =>
+          ordinary.length === 1 && payment === ordinary[0]
+            ? { ...payment, amount: Math.max(0, rest) }
+            : payment,
+        ),
+        {
+          key: newKey(),
+          method: "membership",
+          amount,
+          membership: { id: pack.id, name: pack.name, sessionsRemaining: pack.sessionsRemaining },
+        },
+      ];
+    });
+  };
 
   const editLine = (key: string, change: Partial<Line>) =>
     setLines((current) =>
@@ -284,6 +382,10 @@ export function CheckoutModal({
       toast.error(t("errors.discount_too_big"));
       return;
     }
+    if (invalidPass) {
+      toast.error(t("errors.membership_amount"));
+      return;
+    }
     if (difference !== 0) {
       toast.error(t("errors.payments_mismatch"));
       return;
@@ -304,7 +406,7 @@ export function CheckoutModal({
         discountAmount: line.discountAmount,
       })),
       discountAmount: discount,
-      tips: tips.filter((tip) => tip.amount > 0),
+      tips: [...prepaidTips, ...tips.filter((tip) => tip.amount > 0)],
       payments: [
         ...available
           .filter((deposit) => usedDeposits?.includes(deposit.id))
@@ -315,10 +417,11 @@ export function CheckoutModal({
           })),
         ...payments
           .filter((payment) => payment.amount > 0)
-          .map(({ method, amount, giftCard }) => ({
+          .map(({ method, amount, giftCard, membership }) => ({
             method,
             amount,
             ...(giftCard ? { giftCardId: giftCard.id } : {}),
+            ...(membership ? { membershipId: membership.id } : {}),
           })),
       ],
       note,
@@ -350,7 +453,11 @@ export function CheckoutModal({
           <Button variant="secondary" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={submit} loading={create.isPending} disabled={difference !== 0}>
+          <Button
+            onClick={submit}
+            loading={create.isPending}
+            disabled={difference !== 0 || invalidPass}
+          >
             {remaining === 0 && depositTotal > 0
               ? t("checkout.closeSale")
               : t("checkout.charge", { amount: money(due) })}
@@ -550,6 +657,14 @@ export function CheckoutModal({
                 {t("checkout.addTip")}
               </Button>
             </div>
+            {prepaidTips.map((tip) => (
+              <p key={tip.resourceId} className="flex justify-between gap-3 text-sm text-zinc-700">
+                <span>
+                  {t("onlineTips.paid")} · {appointment?.resourceName}
+                </span>
+                <strong>{money(tip.amount)}</strong>
+              </p>
+            ))}
             {tips.length === 0 ? (
               <p className="text-[13px] text-zinc-500">{t("checkout.tipsHint")}</p>
             ) : (
@@ -731,6 +846,31 @@ export function CheckoutModal({
                 ))}
               </ul>
             )}
+            {invalidPass && (
+              <p role="alert" className="text-sm text-red-700">
+                {t("errors.membership_amount")}
+              </p>
+            )}
+            {eligibleMemberships.length > 0 && (
+              <ul className="space-y-1.5">
+                {eligibleMemberships.map((pack) => (
+                  <li key={pack.id}>
+                    <button
+                      type="button"
+                      className="flex w-full items-center justify-between gap-2 rounded-lg bg-emerald-50/70 px-3 py-2 text-left text-sm hover:bg-emerald-50"
+                      onClick={() => applyMembership(pack)}
+                    >
+                      <span className="truncate font-medium text-emerald-900">
+                        {t("checkout.useMembership", { name: pack.name })}
+                      </span>
+                      <span className="shrink-0 text-xs text-emerald-700 tabular-nums">
+                        {t("checkout.membershipLeft", { count: pack.sessionsRemaining })}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
             <ul className="space-y-2">
               {payments.map((payment) => (
                 <li key={payment.key} className="grid grid-cols-[minmax(0,1fr)_8rem_2rem] gap-2">
@@ -741,6 +881,17 @@ export function CheckoutModal({
                       </span>
                       <span className="text-[11px] text-zinc-500 tabular-nums">
                         {t("checkout.cardLeft", { amount: money(payment.giftCard.remaining) })}
+                      </span>
+                    </span>
+                  ) : payment.membership ? (
+                    <span className="flex min-w-0 flex-col justify-center rounded-md bg-emerald-50/70 px-2.5 text-[13px]">
+                      <span className="truncate font-medium text-zinc-800">
+                        {t("payments.membership")} · {payment.membership.name}
+                      </span>
+                      <span className="text-[11px] text-zinc-500 tabular-nums">
+                        {t("checkout.membershipLeft", {
+                          count: payment.membership.sessionsRemaining,
+                        })}
                       </span>
                     </span>
                   ) : (
@@ -812,7 +963,7 @@ export function CheckoutModal({
 }
 
 /** An optional customer for a sale at the counter, searched by name, phone or email. */
-function CustomerPicker({
+export function CustomerPicker({
   value,
   onChange,
 }: {

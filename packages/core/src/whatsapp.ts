@@ -6,6 +6,25 @@
 export const WHATSAPP_LANGUAGES = ["es", "en"] as const;
 export type WhatsappLanguage = (typeof WHATSAPP_LANGUAGES)[number];
 
+/** Providers that can deliver WhatsApp messages: Meta is primary and default; Kapso is optional. */
+export const WHATSAPP_PROVIDERS = ["meta", "kapso"] as const;
+export type WhatsappProvider = (typeof WHATSAPP_PROVIDERS)[number];
+
+/** Per-business WhatsApp provider setting: follow the installation default, or force one. */
+export const WHATSAPP_PROVIDER_OVERRIDES = ["inherit", "meta", "kapso"] as const;
+export type WhatsappProviderOverride = (typeof WHATSAPP_PROVIDER_OVERRIDES)[number];
+
+/** Template name used for interactive attendance confirmation outside the 24h window. */
+export const WHATSAPP_ATTENDANCE_TEMPLATE_NAME = "confirmar_asistencia_cita";
+
+export const WHATSAPP_ATTENDANCE_BUTTONS: Record<
+  WhatsappLanguage,
+  { confirm: string; decline: string }
+> = {
+  es: { confirm: "Confirmar asistencia", decline: "No podré asistir" },
+  en: { confirm: "Confirm attendance", decline: "Can't attend" },
+};
+
 /** The appointment's data for each variable the ready-made templates use. */
 export const WHATSAPP_VARIABLE_DATA: Record<string, string> = {
   customer_name: "{{customer.first_name}}",
@@ -132,5 +151,33 @@ export function whatsappTemplateComponents(
       },
     },
     ...(footer ? [{ type: "FOOTER", text: footer }] : []),
+  ];
+}
+
+/**
+ * Optional attendance-confirmation template with quick-reply buttons (kept separate from
+ * WHATSAPP_TEMPLATES so Meta's default five-template setup stays unchanged).
+ */
+export const WHATSAPP_ATTENDANCE_TEMPLATE: WhatsappTemplateDefinition = {
+  name: WHATSAPP_ATTENDANCE_TEMPLATE_NAME,
+  header: { es: "Confirma tu asistencia", en: "Confirm your attendance" },
+  body: {
+    es: `Hola {{customer_name}}, te recordamos tu cita en {{business_name}}.\n\n${DETAILS.es}\n${ADDRESS.es}\n\nPor favor confirma si podrás asistir.`,
+    en: `Hi {{customer_name}}, here is a reminder for your appointment at {{business_name}}.\n\n${DETAILS.en}\n${ADDRESS.en}\n\nPlease confirm if you can attend.`,
+  },
+};
+
+/** Components for the attendance-confirmation template, including its quick-reply buttons. */
+export function whatsappAttendanceTemplateComponents(language: WhatsappLanguage) {
+  const buttons = WHATSAPP_ATTENDANCE_BUTTONS[language];
+  return [
+    ...whatsappTemplateComponents(WHATSAPP_ATTENDANCE_TEMPLATE, language),
+    {
+      type: "BUTTONS",
+      buttons: [
+        { type: "QUICK_REPLY", text: buttons.confirm },
+        { type: "QUICK_REPLY", text: buttons.decline },
+      ],
+    },
   ];
 }

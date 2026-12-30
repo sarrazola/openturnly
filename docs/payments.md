@@ -4,6 +4,9 @@ Customers can pay when they book, with Mercado Pago. The money goes straight fro
 to the business's own account: OpenTurnly only starts the charge and reads how it ended. It
 never holds money, and card details are typed on Mercado Pago's page.
 
+Businesses in Colombia can also offer Wompi and QR payments from Factus Pay next to
+Mercado Pago or instead of it: see [Payments in Colombia](colombian-payments.md).
+
 Mercado Pago's documentation lists Checkout Pro in Argentina, Brazil, Chile, Colombia, Mexico,
 Peru and Uruguay. So far it has only been tried in Colombia.
 

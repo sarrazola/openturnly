@@ -46,12 +46,16 @@ import type {
 import {
   useEmail,
   useEmailMutations,
+  useKapso,
   useSms,
   useSmsMutations,
   useWhatsapp,
   useWhatsappMutations,
+  useWhatsappProvider,
+  useWhatsappProviderMutations,
   useWhatsappTemplates,
 } from "../../lib/channels.ts";
+import { cn } from "../../lib/cn.ts";
 import {
   apiFieldErrors,
   errorMessage,
@@ -60,6 +64,7 @@ import {
   validate,
 } from "../../lib/forms.ts";
 import { useMe } from "../../lib/session.ts";
+import { KapsoSetupPanel } from "./kapso-panel.tsx";
 
 const STATUS_TONES = { connected: "success", error: "danger", disconnected: "neutral" } as const;
 const TEMPLATE_TONES: Record<string, "success" | "danger" | "neutral"> = {
@@ -97,10 +102,31 @@ type Connectable = "whatsapp" | "email" | "sms";
 export function ChannelsSection() {
   const { t } = useTranslation();
   const whatsapp = useWhatsapp();
+  const provider = useWhatsappProvider();
+  const kapso = useKapso();
   const email = useEmail();
   const sms = useSms();
   const [open, setOpen] = useState<Connectable | null>(null);
-  const number = whatsapp.data ? whatsappSummary(t, whatsapp.data) : "";
+  const usingKapso = provider.data?.defaultProvider === "kapso";
+  const whatsappSource: ChannelSource = usingKapso
+    ? (kapso.data?.active ?? null)
+    : (whatsapp.data?.active ?? null);
+  const whatsappSenderText = usingKapso
+    ? kapso.data?.connection
+      ? [kapso.data.connection.displayName, kapso.data.connection.phoneNumber]
+          .filter(Boolean)
+          .join(" · ") || t("whatsapp.unknownNumber")
+      : null
+    : whatsapp.data
+      ? whatsappSender(t, whatsapp.data)
+      : null;
+  const number = usingKapso
+    ? whatsappSenderText
+      ? t("whatsapp.sendingOwn", { number: whatsappSenderText })
+      : t("whatsapp.notSending")
+    : whatsapp.data
+      ? whatsappSummary(t, whatsapp.data)
+      : "";
   const address = email.data ? emailSummary(t, email.data) : "";
   const texts = sms.data ? smsSummary(t, sms.data) : "";
   return (
@@ -108,9 +134,9 @@ export function ChannelsSection() {
       <ChannelCard
         icon={MessageCircle}
         title={t("channels.tabs.whatsapp")}
-        loading={whatsapp.isPending}
-        source={whatsapp.data?.active ?? null}
-        sender={whatsapp.data ? whatsappSender(t, whatsapp.data) : null}
+        loading={whatsapp.isPending || provider.isPending}
+        source={whatsappSource}
+        sender={whatsappSenderText}
         detail={number}
         onOpen={() => setOpen("whatsapp")}
       />
@@ -292,26 +318,98 @@ function emailSummary(t: TFunction, overview: EmailOverview) {
 function WhatsappChannel() {
   const { t } = useTranslation();
   const whatsapp = useWhatsapp();
+  const provider = useWhatsappProvider();
+  const { setDefault } = useWhatsappProviderMutations();
   const [ownForm, setOwnForm] = useState(false);
+  const [section, setSection] = useState<"meta" | "kapso">("meta");
 
-  if (whatsapp.isPending) return <Spinner />;
+  if (whatsapp.isPending || provider.isPending) return <Spinner />;
   if (whatsapp.isError) return <Alert>{errorMessage(t, whatsapp.error)}</Alert>;
   const overview = whatsapp.data;
   const showForm = ownForm || overview.connection !== null || overview.default === null;
+  const defaultProvider = provider.data?.defaultProvider ?? "meta";
 
   return (
     <section className="space-y-4">
-      {overview.default && !showForm && (
-        <div>
-          <Button variant="secondary" onClick={() => setOwnForm(true)}>
-            <Plug className="size-4" aria-hidden />
-            {t("whatsapp.useOwn")}
-          </Button>
+      <SettingsCard
+        title={t("whatsapp.provider.installTitle")}
+        description={t("whatsapp.provider.installHint")}
+        action={<Badge tone="brand">{t(`whatsapp.provider.names.${defaultProvider}`)}</Badge>}
+      >
+        <div className="grid gap-2 sm:grid-cols-2">
+          {(["meta", "kapso"] as const).map((option) => (
+            <button
+              key={option}
+              type="button"
+              disabled={setDefault.isPending}
+              aria-pressed={defaultProvider === option}
+              onClick={() => {
+                setDefault.mutate(
+                  { defaultProvider: option },
+                  {
+                    onSuccess: () => {
+                      setSection(option);
+                      toast.success(t("common.saved"));
+                    },
+                    onError: (failure) => toast.error(errorMessage(t, failure)),
+                  },
+                );
+              }}
+              className={cn(
+                "rounded-lg border px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40",
+                defaultProvider === option
+                  ? "border-brand-500 bg-brand-50/60 ring-1 ring-brand-500"
+                  : "border-zinc-200 hover:border-zinc-300",
+              )}
+            >
+              <span className="block text-sm font-medium text-zinc-900">
+                {t(`whatsapp.provider.installOptions.${option}`)}
+              </span>
+              <span className="mt-0.5 block text-[13px] text-zinc-500">
+                {t(`whatsapp.provider.installOptionHints.${option}`)}
+              </span>
+            </button>
+          ))}
         </div>
+      </SettingsCard>
+
+      <div className="inline-flex rounded-lg bg-zinc-100 p-0.5" role="tablist">
+        {(["meta", "kapso"] as const).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            aria-selected={section === tab}
+            onClick={() => setSection(tab)}
+            className={cn(
+              "rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+              section === tab
+                ? "bg-white text-zinc-900 shadow-xs"
+                : "text-zinc-500 hover:text-zinc-800",
+            )}
+          >
+            {t(`whatsapp.provider.tabs.${tab}`)}
+          </button>
+        ))}
+      </div>
+
+      {section === "meta" ? (
+        <>
+          {overview.default && !showForm && (
+            <div>
+              <Button variant="secondary" onClick={() => setOwnForm(true)}>
+                <Plug className="size-4" aria-hidden />
+                {t("whatsapp.useOwn")}
+              </Button>
+            </div>
+          )}
+          {showForm && <OwnNumberCard connection={overview.connection} overview={overview} />}
+          {overview.connection && <WebhookCard connection={overview.connection} />}
+          {overview.active && <TemplatesCard overview={overview} />}
+        </>
+      ) : (
+        <KapsoSetupPanel />
       )}
-      {showForm && <OwnNumberCard connection={overview.connection} overview={overview} />}
-      {overview.connection && <WebhookCard connection={overview.connection} />}
-      {overview.active && <TemplatesCard overview={overview} />}
     </section>
   );
 }
@@ -492,6 +590,7 @@ function TemplatesCard({ overview }: { overview: WhatsappOverview }) {
   const own = overview.active === "own";
   const templates = useWhatsappTemplates();
   const { prepareTemplates, test } = useWhatsappMutations();
+  const [includeAttendance, setIncludeAttendance] = useState(false);
   const [choice, setChoice] = useState("");
   const [phone, setPhone] = useState("");
   const list = templates.data?.templates ?? [];
@@ -500,13 +599,16 @@ function TemplatesCard({ overview }: { overview: WhatsappOverview }) {
     approved.find((item) => `${item.name}:${item.language}` === choice) ?? approved[0];
 
   const prepare = () =>
-    prepareTemplates.mutate(undefined, {
-      onSuccess: ({ created, error }) => {
-        if (error) toast.error(error);
-        else toast.success(t("whatsapp.templatesSent", { count: created }));
+    prepareTemplates.mutate(
+      { includeAttendance },
+      {
+        onSuccess: ({ created, error }) => {
+          if (error) toast.error(error);
+          else toast.success(t("whatsapp.templatesSent", { count: created }));
+        },
+        onError: (failure) => toast.error(errorMessage(t, failure)),
       },
-      onError: (failure) => toast.error(errorMessage(t, failure)),
-    });
+    );
 
   const sendTest = (event: FormEvent) => {
     event.preventDefault();
@@ -540,6 +642,16 @@ function TemplatesCard({ overview }: { overview: WhatsappOverview }) {
         )
       }
     >
+      {own && (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={includeAttendance}
+            onChange={(event) => setIncludeAttendance(event.target.checked)}
+          />
+          {t("whatsapp.kapso.includeAttendanceTemplate")}
+        </label>
+      )}
       {templates.isPending ? (
         <Spinner />
       ) : templates.isError ? (

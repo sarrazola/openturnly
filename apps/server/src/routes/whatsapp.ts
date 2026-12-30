@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
-import { whatsappConnections } from "../db/schema.ts";
+import { whatsappConnections, whatsappKapsoConnections } from "../db/schema.ts";
 import { type AppEnv, apiError, type Deps } from "../lib/http.ts";
+import { kapsoWebhookEvents, metaInteractiveReplies, validKapsoSignature } from "../lib/kapso.ts";
 import {
   sameWhatsappToken,
   validWhatsappSignature,
@@ -9,7 +10,7 @@ import {
 } from "../lib/whatsapp.ts";
 
 /** Where WhatsApp reports what happened to the messages sent from here. */
-export function whatsappWebhookRoutes({ db, config, automations, whatsapp }: Deps) {
+export function whatsappWebhookRoutes({ db, config, automations, whatsapp, kapso }: Deps) {
   /** WhatsApp checks the address when it's saved, and echoes back what it was sent. */
   const handshake = (c: Context<AppEnv>, verifyToken: string | null) => {
     const subscribing = c.req.query("hub.mode") === "subscribe";
@@ -38,6 +39,10 @@ export function whatsappWebhookRoutes({ db, config, automations, whatsapp }: Dep
       (update) => update.phoneNumberId === phoneNumberId,
     );
     await automations.recordWhatsappStatuses(updates);
+    await kapso.processInteractiveConfirmations(
+      { provider: "meta", businessId: null, phoneNumberId },
+      metaInteractiveReplies(payload),
+    );
     return c.text("ok");
   };
 
@@ -46,6 +51,15 @@ export function whatsappWebhookRoutes({ db, config, automations, whatsapp }: Dep
       .select()
       .from(whatsappConnections)
       .where(eq(whatsappConnections.id, id));
+    if (!connection) throw apiError(404, "not_found");
+    return connection;
+  };
+
+  const findKapsoConnection = async (id: string) => {
+    const [connection] = await db
+      .select()
+      .from(whatsappKapsoConnections)
+      .where(eq(whatsappKapsoConnections.id, id));
     if (!connection) throw apiError(404, "not_found");
     return connection;
   };
@@ -67,5 +81,40 @@ export function whatsappWebhookRoutes({ db, config, automations, whatsapp }: Dep
       const connection = await findConnection(c.req.param("connectionId"));
       const appSecret = whatsapp.readSecret(connection.encryptedAppSecret);
       return receive(c, appSecret, connection.phoneNumberId);
+    })
+    .post("/kapso/:connectionId/webhook", async (c) => {
+      const connection = await findKapsoConnection(c.req.param("connectionId"));
+      const secret = kapso.readSecret(connection.encryptedWebhookSecret);
+      if (!secret) throw apiError(403, "forbidden");
+      const body = await c.req.text();
+      if (!validKapsoSignature(secret, body, c.req.header("x-webhook-signature"))) {
+        throw apiError(401, "invalid_signature");
+      }
+      let payload: unknown;
+      try {
+        payload = JSON.parse(body);
+      } catch {
+        throw apiError(400, "invalid_json");
+      }
+      const events = kapsoWebhookEvents(payload, c.req.header("x-webhook-event"));
+      const scopedUpdates = events.statusUpdates.filter(
+        (update) => !update.phoneNumberId || update.phoneNumberId === connection.phoneNumberId,
+      );
+      if (scopedUpdates.length > 0) {
+        await automations.recordWhatsappStatuses(scopedUpdates, {
+          businessId: connection.businessId,
+        });
+      }
+      if (connection.phoneNumberId && events.interactiveReplies.length > 0) {
+        await kapso.processInteractiveConfirmations(
+          {
+            provider: "kapso",
+            businessId: connection.businessId,
+            phoneNumberId: connection.phoneNumberId,
+          },
+          events.interactiveReplies,
+        );
+      }
+      return c.text("ok");
     });
 }

@@ -1,6 +1,7 @@
 import {
   formatPrice,
   fromMinorUnits,
+  providerTakes,
   SERVICE_ASSIGNMENTS,
   SERVICE_MODES,
   SERVICE_PAYMENT_MODES,
@@ -245,6 +246,21 @@ function ServiceForm({ service, onClose }: { service: Service | null; onClose: (
       : "",
   );
   const [errors, setErrors] = useState<FieldErrors>({});
+  // Who charges on the booking page, and whether any of them takes what this service asks.
+  const chargers = [
+    ...(payments.data?.connection ? (["mercadopago"] as const) : []),
+    ...(payments.data?.accounts ?? []).flatMap((one) => (one.enabled ? [one.provider] : [])),
+  ];
+  const canCharge = chargers.length > 0;
+  const asked = toMinorUnits(
+    Number((paymentMode === "deposit" ? deposit : price).replace(",", ".")) || 0,
+    business.currency,
+  );
+  const outOfRange =
+    canCharge &&
+    paymentMode !== "none" &&
+    asked > 0 &&
+    !chargers.some((provider) => providerTakes(provider, asked, business.currency));
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -510,7 +526,7 @@ function ServiceForm({ service, onClose }: { service: Service | null; onClose: (
           <Field
             label={t("services.paymentLabel")}
             hint={
-              payments.data?.connection
+              canCharge
                 ? t(`services.paymentHints.${paymentMode}`)
                 : t("services.paymentConnectFirst")
             }
@@ -523,7 +539,7 @@ function ServiceForm({ service, onClose }: { service: Service | null; onClose: (
             {(props) => (
               <Select
                 {...props}
-                disabled={!payments.data?.connection}
+                disabled={!canCharge}
                 value={paymentMode}
                 onChange={(event) => setPaymentMode(event.target.value as ServicePaymentMode)}
               >
@@ -535,6 +551,7 @@ function ServiceForm({ service, onClose }: { service: Service | null; onClose: (
               </Select>
             )}
           </Field>
+          {outOfRange && <Alert>{t("services.paymentOutOfRange")}</Alert>}
           {paymentMode === "deposit" && (
             <Field
               label={t("services.depositLabel")}

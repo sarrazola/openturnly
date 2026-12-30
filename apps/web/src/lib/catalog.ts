@@ -6,6 +6,7 @@ import type {
   StaffBookingInput,
   TimeBlockInput,
   WeeklyHoursInput,
+  WhatsappAttendanceRequestInput,
 } from "@openturnly/core";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -342,10 +343,12 @@ export function useNewAppointmentSlots(
   locationId: string | null,
   serviceId: string | null,
   date: string,
+  live = false,
 ) {
   const { base, keys } = businessKeys(businessId);
   return useQuery({
     queryKey: [...keys.appointments, "slots", locationId, serviceId, date],
+    refetchInterval: live ? 60_000 : false,
     enabled: serviceId !== null && locationId !== null,
     queryFn: async () =>
       (
@@ -461,6 +464,21 @@ export function useNoShow(businessId: string) {
       onSuccess,
     }),
   };
+}
+
+export function useSendWhatsappConfirmation(businessId: string) {
+  const { base, keys } = businessKeys(businessId);
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: { id: string } & Partial<WhatsappAttendanceRequestInput>) =>
+      api<{
+        ok: boolean;
+        error: string | null;
+        messageId: string | null;
+        confirmation: { id: string; status: "pending" | "confirmed" | "declined" } | null;
+      }>(`${base}/appointments/${id}/whatsapp-confirmation`, { method: "POST", body }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.appointments }),
+  });
 }
 
 export function useHolidays(businessId: string, language: string) {

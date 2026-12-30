@@ -46,7 +46,14 @@ export async function createTestApp(
     webDistDir?: string;
     whatsapp?: Config["whatsapp"];
     whatsappApiUrl?: string;
+    kapsoPlatformApiUrl?: string;
+    kapsoWhatsappApiUrl?: string;
     mercadopagoApiUrl?: string;
+    /** Where the fakes of Wompi and Factus Pay listen, real accounts and sandbox apart. */
+    wompiApiUrl?: string;
+    wompiSandboxApiUrl?: string;
+    factusPayApiUrl?: string;
+    factusPaySandboxApiUrl?: string;
     google?: Config["google"];
     googleUrl?: string;
     whatsappCallbackTag?: string;
@@ -72,7 +79,14 @@ export async function createTestApp(
     allowPrivateWebhooks: options.allowPrivateWebhooks ?? true,
     whatsapp: options.whatsapp ?? null,
     whatsappApiUrl: options.whatsappApiUrl ?? "http://127.0.0.1:1",
+    kapsoPlatformApiUrl: options.kapsoPlatformApiUrl ?? "http://127.0.0.1:1",
+    kapsoWhatsappApiUrl: options.kapsoWhatsappApiUrl ?? "http://127.0.0.1:1",
     mercadopagoApiUrl: options.mercadopagoApiUrl ?? "http://127.0.0.1:1",
+    wompiApiUrl: options.wompiApiUrl ?? "http://127.0.0.1:1",
+    wompiSandboxApiUrl: options.wompiSandboxApiUrl ?? "http://127.0.0.1:1",
+    wompiCheckoutUrl: "https://checkout.wompi.co/p/",
+    factusPayApiUrl: options.factusPayApiUrl ?? "http://127.0.0.1:1",
+    factusPaySandboxApiUrl: options.factusPaySandboxApiUrl ?? "http://127.0.0.1:1",
     google: options.google ?? null,
     googleOauthUrl: options.googleUrl ?? "http://127.0.0.1:1",
     googleApiUrl: options.googleUrl ?? "http://127.0.0.1:1",

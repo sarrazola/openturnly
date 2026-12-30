@@ -1,11 +1,17 @@
 import {
+  COLOMBIAN_PROVIDERS,
+  type ColombianProvider,
   currencyDigits,
+  type FactusPayAccountInput,
   fromMinorUnits,
   instantToZoned,
   MERCADOPAGO_SITE_CURRENCIES,
+  type PaymentProvider,
+  type PaymentResolutionInput,
   slotsForDate,
+  type WompiAccountInput,
 } from "@openturnly/core";
-import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, notExists, or, sql } from "drizzle-orm";
 import type { Config } from "../config.ts";
 import type { Db } from "../db/client.ts";
 import {
@@ -19,9 +25,23 @@ import {
   type OnlinePayment,
   type OnlinePaymentStatus,
   onlinePayments,
+  type PaymentAccount,
+  paymentAccounts,
   paymentConnections,
+  users,
 } from "../db/schema.ts";
 import { apiError } from "./http.ts";
+import {
+  type Charge,
+  createFactusPay,
+  createWompi,
+  type FactusPayCredentials,
+  factusPayWebhookKey,
+  GatewayError,
+  sameSecret,
+  type WompiCredentials,
+  wompiEventIsAuthentic,
+} from "./payment-gateways.ts";
 import { bookingRules, loadSchedules, type Queryable } from "./schedules.ts";
 import { decryptSecret, encryptSecret } from "./secrets.ts";
 
@@ -35,6 +55,11 @@ import { decryptSecret, encryptSecret } from "./secrets.ts";
  * A slow payment can still finish after that, so released orders are watched for a day. The
  * money then keeps the appointment if its time is still free, and goes back to the customer
  * if it isn't.
+ *
+ * A Colombian business can also be paid through Wompi and Factus Pay (lib/payment-gateways.ts),
+ * and the customer chooses. They follow the same steps, except that neither can send money back
+ * by itself: when a late payment can't keep its appointment it's left "unresolved" for the
+ * business, which writes down what it did with the money.
  */
 
 /** How long a customer has to pay. */
@@ -55,10 +80,35 @@ const LATE_CHECK_EVERY_MS = 10 * 60_000;
 const REFUND_RETRY_EVERY_MS = 60 * 60_000;
 /** The page waiting for a payment asks this often at most, however often it polls. */
 const POLL_EVERY_MS = 4_000;
+/** The same for Wompi and Factus Pay, which don't say how many requests they take. */
+const GATEWAY_POLL_EVERY_MS = 6_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 /** Paid at a shop days later, so it could never confirm a time held for minutes. */
 const NOT_ALLOWED_TYPES = ["ticket", "atm"];
 const RELEASED: OnlinePaymentStatus[] = ["failed", "cancelled", "abandoned"];
+const PROVIDER_NAMES: Record<PaymentProvider, string> = {
+  mercadopago: "Mercado Pago",
+  wompi: "Wompi",
+  factus_pay: "Factus Pay",
+};
+
+/** One way a business takes payments on its booking page. */
+export type PaymentMethodOffer = {
+  provider: PaymentProvider;
+  /** The Wompi or Factus Pay account; null for Mercado Pago, which has its own table. */
+  accountId: string | null;
+  testMode: boolean;
+};
+
+/** Whether the customer can still use what they were given to pay. */
+export function canStillPay(payment: OnlinePayment, now = Date.now()) {
+  if (payment.status !== "pending" || !(payment.checkoutUrl || payment.qrImage)) return false;
+  if (payment.provider === "mercadopago") return true;
+  // Factus Pay allows a second attempt on the same QR after a failed transfer.
+  return (
+    (payment.provider === "factus_pay" || !payment.declined) && payment.expiresAt.getTime() > now
+  );
+}
 
 type Order = {
   id: string;
@@ -119,6 +169,35 @@ export function createPayments({
     return connection ? decryptSecret(config.secret, connection.encryptedAccessToken) : null;
   };
 
+  const wompi = createWompi(config);
+  const readCredentials = <T>(account: PaymentAccount | undefined) =>
+    account?.encryptedCredentials
+      ? (JSON.parse(decryptSecret(config.secret, account.encryptedCredentials)) as T)
+      : null;
+  const findAccount = async (id: string) => {
+    const [account] = await db.select().from(paymentAccounts).where(eq(paymentAccounts.id, id));
+    return account;
+  };
+  const factusPay = createFactusPay(config, {
+    load: async (id) => readCredentials<FactusPayCredentials>(await findAccount(id)),
+    save: async (id, credentials) => {
+      await db
+        .update(paymentAccounts)
+        .set({ encryptedCredentials: encryptSecret(config.secret, JSON.stringify(credentials)) })
+        // A disconnected account whose credentials were wiped doesn't get them back.
+        .where(and(eq(paymentAccounts.id, id), isNotNull(paymentAccounts.encryptedCredentials)));
+    },
+  });
+
+  /** A business's accounts in use, besides Mercado Pago's. */
+  const listAccounts = (businessId: string) =>
+    db
+      .select()
+      .from(paymentAccounts)
+      .where(
+        and(eq(paymentAccounts.businessId, businessId), isNull(paymentAccounts.disconnectedAt)),
+      );
+
   const noteChecked = (payment: OnlinePayment, now: number) =>
     db
       .update(onlinePayments)
@@ -138,7 +217,7 @@ export function createPayments({
   const close = async (tx: Queryable, payment: OnlinePayment, status: OnlinePaymentStatus) => {
     const [closed] = await tx
       .update(onlinePayments)
-      .set({ status, closedAt: new Date() })
+      .set({ status, closedAt: new Date(), qrImage: null })
       .where(and(eq(onlinePayments.id, payment.id), eq(onlinePayments.status, "pending")))
       .returning();
     if (closed?.appointmentId) {
@@ -164,7 +243,7 @@ export function createPayments({
     tx: Queryable,
     payment: OnlinePayment,
     appointment: Appointment,
-    order: Order,
+    order: Pick<Order, "id">,
   ) => {
     const [deposit] = await tx
       .insert(deposits)
@@ -175,7 +254,7 @@ export function createPayments({
         locationId: appointment.locationId,
         amount: payment.amount,
         method: "online",
-        note: `Mercado Pago ${order.id}`,
+        note: `${PROVIDER_NAMES[payment.provider]} ${order.id}`,
       })
       .returning({ id: deposits.id });
     const [linked] = await tx
@@ -187,14 +266,24 @@ export function createPayments({
   };
 
   /** Confirms the appointment and records the money. Only the first call does anything. */
-  const confirm = async (payment: OnlinePayment, order: Order) => {
+  const confirm = async (payment: OnlinePayment, order: Pick<Order, "id">) => {
     const confirmed = await db.transaction(async (tx) => {
       const [paid] = await tx
         .update(onlinePayments)
-        .set({ status: "paid", paidAt: new Date() })
+        .set({ status: "paid", paidAt: new Date(), qrImage: null })
         .where(and(eq(onlinePayments.id, payment.id), eq(onlinePayments.status, "pending")))
         .returning();
-      if (!paid?.appointmentId) return paid;
+      if (!paid) return paid;
+      const setAside = async () => {
+        if (paid.provider === "mercadopago") return paid;
+        const [unresolved] = await tx
+          .update(onlinePayments)
+          .set({ status: "unresolved", unresolvedReason: "late" })
+          .where(eq(onlinePayments.id, paid.id))
+          .returning();
+        return unresolved;
+      };
+      if (!paid.appointmentId) return setAside();
       const [appointment] = await tx
         .update(appointments)
         .set({ status: "confirmed" })
@@ -202,7 +291,7 @@ export function createPayments({
           and(eq(appointments.id, paid.appointmentId), eq(appointments.status, "pending_payment")),
         )
         .returning();
-      if (!appointment) return paid;
+      if (!appointment) return setAside();
       return recordDeposit(tx, paid, appointment, order);
     });
     if (!confirmed) return payment;
@@ -212,9 +301,101 @@ export function createPayments({
     return confirmed;
   };
 
-  /** Brings a pending payment up to date with Mercado Pago. */
+  /**
+   * How a Wompi or Factus Pay payment stands, written down if it says something new. Null
+   * when it can't be told.
+   */
+  const readCharge = async (payment: OnlinePayment, transactionId?: string) => {
+    const account = payment.accountId ? await findAccount(payment.accountId) : undefined;
+    if (!account) return null;
+    let charge: Charge;
+    try {
+      if (account.provider === "wompi") {
+        const credentials = readCredentials<WompiCredentials>(account);
+        if (!credentials) return null;
+        charge = await wompi.read(
+          credentials,
+          account.testMode,
+          payment,
+          transactionId ?? payment.transactionId,
+        );
+      } else {
+        charge = await factusPay.read(account, payment);
+      }
+    } catch (error) {
+      console.error(`payments: could not read ${payment.id}:`, (error as Error).message);
+      return null;
+    }
+    const declined = charge.state === "declined";
+    const known = charge.id === payment.id ? payment.transactionId : charge.id;
+    if (declined !== payment.declined || known !== payment.transactionId) {
+      await db
+        .update(onlinePayments)
+        .set({ declined, transactionId: known })
+        .where(eq(onlinePayments.id, payment.id));
+    }
+    return charge;
+  };
+
+  /** Money that isn't what was asked for: it confirms nothing, and the business decides. */
+  const setAsideMismatch = async (payment: OnlinePayment, charge: Charge) => {
+    console.error("payments: unexpected amount or currency in", payment.id);
+    const aside = await db.transaction(async (tx) => {
+      const [unresolved] = await tx
+        .update(onlinePayments)
+        .set({
+          status: "unresolved",
+          unresolvedReason: "mismatch",
+          receivedAmount: charge.receivedAmount ?? null,
+          paidAt: new Date(),
+          closedAt: payment.closedAt ?? new Date(),
+          qrImage: null,
+        })
+        .where(
+          and(
+            eq(onlinePayments.id, payment.id),
+            inArray(onlinePayments.status, ["pending", ...RELEASED]),
+          ),
+        )
+        .returning();
+      if (unresolved?.appointmentId) {
+        await tx
+          .update(appointments)
+          .set({ status: "cancelled", cancelledAt: new Date() })
+          .where(
+            and(
+              eq(appointments.id, unresolved.appointmentId),
+              eq(appointments.status, "pending_payment"),
+            ),
+          );
+      }
+      return unresolved;
+    });
+    return aside ?? payment;
+  };
+
+  /** `settle` for Wompi and Factus Pay. */
+  const settleCharge = async (payment: OnlinePayment, now: number, transactionId?: string) => {
+    await noteChecked(payment, now);
+    const charge = await readCharge(payment, transactionId);
+    if (charge?.state === "paid") return confirm(payment, charge);
+    if (charge?.state === "mismatch") return setAsideMismatch(payment, charge);
+    // The bank is deciding, or there's no telling whether it was paid: the time waits longer.
+    const waits = !charge || charge.state === "processing";
+    if (now <= payment.expiresAt.getTime() + (waits ? REVIEW_MS : GRACE_MS)) {
+      const [current] = await db
+        .select()
+        .from(onlinePayments)
+        .where(eq(onlinePayments.id, payment.id));
+      return current ?? payment;
+    }
+    return release(payment, charge?.state === "declined" ? "failed" : "cancelled");
+  };
+
+  /** Brings a pending payment up to date with its provider. */
   const settle = async (payment: OnlinePayment, now = Date.now()): Promise<OnlinePayment> => {
     if (payment.status !== "pending") return payment;
+    if (payment.provider !== "mercadopago") return settleCharge(payment, now);
     const token = await tokenOf(payment.businessId);
     await noteChecked(payment, now);
 
@@ -322,7 +503,11 @@ export function createPayments({
   };
 
   /** Money that arrived after the time was released: keeps the appointment or goes back. */
-  const placeLatePayment = async (payment: OnlinePayment, order: Order, now: number) => {
+  const placeLatePayment = async (
+    payment: OnlinePayment,
+    order: Pick<Order, "id">,
+    now: number,
+  ) => {
     const placed = await db.transaction(async (tx) => {
       // In the booking queue, so nobody books the time while this decides on it.
       await tx.execute(
@@ -343,7 +528,11 @@ export function createPayments({
       if (!keep) {
         const [refunding] = await tx
           .update(onlinePayments)
-          .set({ status: "refunding" })
+          .set(
+            current.provider === "mercadopago"
+              ? { status: "refunding" }
+              : { status: "unresolved", unresolvedReason: "late", paidAt: new Date(now) },
+          )
           .where(eq(onlinePayments.id, current.id))
           .returning();
         return refunding;
@@ -368,9 +557,19 @@ export function createPayments({
     return placed ?? payment;
   };
 
+  /** `recover` for Wompi and Factus Pay. */
+  const recoverCharge = async (payment: OnlinePayment, now: number, transactionId?: string) => {
+    await noteChecked(payment, now);
+    const charge = await readCharge(payment, transactionId);
+    if (charge?.state === "paid") return placeLatePayment(payment, charge, now);
+    if (charge?.state === "mismatch") return setAsideMismatch(payment, charge);
+    return payment;
+  };
+
   /** Looks at a released order in case its money arrived after all. */
   const recover = async (payment: OnlinePayment, now = Date.now()) => {
     if (!RELEASED.includes(payment.status) || !payment.orderId) return payment;
+    if (payment.provider !== "mercadopago") return recoverCharge(payment, now);
     await noteChecked(payment, now);
     const token = await tokenOf(payment.businessId);
     if (!token) return payment;
@@ -384,6 +583,8 @@ export function createPayments({
   /** Stops Mercado Pago taking money for orders nobody wants any more, if it can. */
   const cancelOrders = async (dropped: OnlinePayment[]) => {
     for (const payment of dropped) {
+      // Wompi and Factus Pay have no way to cancel: they stop taking it when it expires.
+      if (payment.provider !== "mercadopago") continue;
       const token = await tokenOf(payment.businessId);
       if (token && payment.orderId) await cancelOrder(token, payment.orderId);
     }
@@ -394,11 +595,162 @@ export function createPayments({
     payment.closedAt !== null &&
     now - payment.closedAt.getTime() < LATE_WATCH_MS;
 
+  /** A payment by the reference sent to Wompi or Factus Pay, with the account it's charged to. */
+  const findCharged = async (provider: ColombianProvider, reference: unknown) => {
+    if (typeof reference !== "string" || reference.length > 100) return null;
+    const [found] = await db
+      .select({ payment: onlinePayments, account: paymentAccounts })
+      .from(onlinePayments)
+      .innerJoin(paymentAccounts, eq(paymentAccounts.id, onlinePayments.accountId))
+      .where(and(eq(onlinePayments.orderId, reference), eq(onlinePayments.provider, provider)));
+    return found ?? null;
+  };
+
+  const catchUp = (payment: OnlinePayment, transactionId?: string) => {
+    const now = Date.now();
+    if (payment.status === "pending") return settleCharge(payment, now, transactionId);
+    if (RELEASED.includes(payment.status)) return recoverCharge(payment, now, transactionId);
+    return payment;
+  };
+
+  /** Saves an account after its credentials were checked. A different one replaces it. */
+  const saveAccount = (
+    business: Business,
+    provider: ColombianProvider,
+    values: { accountId: string; accountName: string | null; testMode: boolean },
+    credentials: WompiCredentials | FactusPayCredentials,
+  ) =>
+    db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${business.id}, 0))`);
+      const encryptedCredentials = encryptSecret(config.secret, JSON.stringify(credentials));
+      const ofProvider = and(
+        eq(paymentAccounts.businessId, business.id),
+        eq(paymentAccounts.provider, provider),
+      );
+      // The same account again, with new keys or after disconnecting it, keeps its row.
+      const [same] = await tx
+        .select()
+        .from(paymentAccounts)
+        .where(
+          and(
+            ofProvider,
+            eq(paymentAccounts.accountId, values.accountId),
+            eq(paymentAccounts.testMode, values.testMode),
+          ),
+        )
+        .orderBy(desc(paymentAccounts.createdAt))
+        .limit(1);
+      if (same && !same.disconnectedAt) {
+        await tx
+          .update(paymentAccounts)
+          .set({ ...values, encryptedCredentials })
+          .where(eq(paymentAccounts.id, same.id));
+        return;
+      }
+      await tx
+        .update(paymentAccounts)
+        .set({ enabled: false, disconnectedAt: new Date() })
+        .where(and(ofProvider, isNull(paymentAccounts.disconnectedAt)));
+      if (same) {
+        await tx
+          .update(paymentAccounts)
+          .set({ ...values, encryptedCredentials, enabled: false, disconnectedAt: null })
+          .where(eq(paymentAccounts.id, same.id));
+        return;
+      }
+      await tx
+        .insert(paymentAccounts)
+        .values({ businessId: business.id, provider, ...values, encryptedCredentials });
+    });
+
+  const refuseCredentials = (error: unknown): never => {
+    if (error instanceof GatewayError && error.status < 500 && error.status !== 429) {
+      throw apiError(400, "payment_credentials_invalid");
+    }
+    console.error("payments: could not check an account:", (error as Error).message);
+    throw apiError(502, "payment_provider_unreachable");
+  };
+  const requirePesos = (business: Business) => {
+    if (business.currency !== "COP") throw apiError(409, "payment_only_cop");
+  };
+
   return {
     findConnection,
 
-    /** Whether the business can be paid on its booking page. */
-    accepting: async (businessId: string) => (await findConnection(businessId)) !== null,
+    /** Every way the business can be paid on its booking page, the default one first. */
+    async methods(business: Business): Promise<PaymentMethodOffer[]> {
+      const connection = await findConnection(business.id);
+      const offers: PaymentMethodOffer[] = connection
+        ? [{ provider: "mercadopago", accountId: null, testMode: connection.testMode }]
+        : [];
+      if (business.currency !== "COP") return offers;
+      const accounts = await listAccounts(business.id);
+      for (const provider of COLOMBIAN_PROVIDERS) {
+        const account = accounts.find((row) => row.provider === provider && row.enabled);
+        if (account) offers.push({ provider, accountId: account.id, testMode: account.testMode });
+      }
+      return offers;
+    },
+
+    listAccounts,
+    webhookKey: (account: PaymentAccount) => factusPayWebhookKey(config, account.id),
+
+    /** Checks Wompi's keys and saves them. The account starts turned off. */
+    async connectWompi(business: Business, keys: WompiAccountInput) {
+      requirePesos(business);
+      const testMode = keys.publicKey.startsWith("pub_test_");
+      const { accountName } = await wompi.verify(keys, testMode).catch(refuseCredentials);
+      await saveAccount(
+        business,
+        "wompi",
+        { accountId: keys.publicKey, accountName, testMode },
+        keys,
+      );
+    },
+
+    /** Signs in to Factus Pay and saves the user. The account starts turned off. */
+    async connectFactusPay(business: Business, input: FactusPayAccountInput) {
+      requirePesos(business);
+      const { email, password, testMode } = input;
+      const token = await factusPay.signIn({ email, password }, testMode).catch(refuseCredentials);
+      await saveAccount(
+        business,
+        "factus_pay",
+        { accountId: email.toLowerCase(), accountName: null, testMode },
+        { email, password, token },
+      );
+    },
+
+    /** Offers an account to customers, or stops offering it. */
+    async setAccountEnabled(business: Business, provider: ColombianProvider, enabled: boolean) {
+      if (enabled) requirePesos(business);
+      const [updated] = await db
+        .update(paymentAccounts)
+        .set({ enabled })
+        .where(
+          and(
+            eq(paymentAccounts.businessId, business.id),
+            eq(paymentAccounts.provider, provider),
+            isNull(paymentAccounts.disconnectedAt),
+          ),
+        )
+        .returning({ id: paymentAccounts.id });
+      if (!updated) throw apiError(404, "payment_account_not_found");
+    },
+
+    /** Stops using an account. A sweep wipes its credentials once no payment needs them. */
+    async disconnectAccount(businessId: string, provider: ColombianProvider) {
+      await db
+        .update(paymentAccounts)
+        .set({ enabled: false, disconnectedAt: new Date() })
+        .where(
+          and(
+            eq(paymentAccounts.businessId, businessId),
+            eq(paymentAccounts.provider, provider),
+            isNull(paymentAccounts.disconnectedAt),
+          ),
+        );
+    },
 
     /** Checks the token against Mercado Pago and saves it as the business's account. */
     async connect(business: Business, accessToken: string) {
@@ -431,7 +783,13 @@ export function createPayments({
     /** Holds the time, in the booking's transaction: a sweep frees it whatever happens next. */
     async hold(
       tx: Queryable,
-      input: { business: Business; appointmentId: string; amount: number; now: number },
+      input: {
+        business: Business;
+        appointmentId: string;
+        amount: number;
+        method: PaymentMethodOffer;
+        now: number;
+      },
     ) {
       const [payment] = await tx
         .insert(onlinePayments)
@@ -440,6 +798,8 @@ export function createPayments({
           appointmentId: input.appointmentId,
           amount: input.amount,
           currency: input.business.currency,
+          provider: input.method.provider,
+          accountId: input.method.accountId,
           expiresAt: new Date(input.now + HOLD_MS),
         })
         .returning();
@@ -447,8 +807,37 @@ export function createPayments({
       return payment;
     },
 
-    /** Creates the order and returns where to send the customer. */
+    /** Creates the order and returns where to send the customer, or what to show them. */
     async checkout(payment: OnlinePayment, business: Business, title: string) {
+      if (payment.provider !== "mercadopago") {
+        try {
+          const account = payment.accountId ? await findAccount(payment.accountId) : undefined;
+          if (!account) throw new Error("no payment account");
+          let start: Awaited<ReturnType<typeof factusPay.start>>;
+          if (account.provider === "wompi") {
+            const keys = readCredentials<WompiCredentials>(account);
+            if (!keys) throw new Error("no credentials");
+            // Wompi adds the transaction's id to this address, so it carries no query of its own.
+            const back = `${config.appUrl}/api/public/payments/wompi/return/${payment.id}`;
+            start = wompi.start(keys, payment, back);
+          } else {
+            const left = Math.floor((payment.expiresAt.getTime() - Date.now()) / 1_000);
+            start = await factusPay.start(account, payment, left);
+          }
+          const [updated] = await db
+            .update(onlinePayments)
+            .set({ ...start, orderId: payment.id })
+            // Another tab may have replaced it meanwhile: nobody should pay it then.
+            .where(and(eq(onlinePayments.id, payment.id), eq(onlinePayments.status, "pending")))
+            .returning();
+          if (!updated) throw new Error("payment replaced");
+          return updated;
+        } catch (error) {
+          console.error("payments: could not start a payment:", (error as Error).message);
+          await release(payment, "failed");
+          throw apiError(502, "payment_unavailable");
+        }
+      }
       const back = `${config.appUrl}/${business.slug}?payment=${payment.id}`;
       const price = fromMinorUnits(payment.amount, payment.currency).toFixed(
         currencyDigits(payment.currency),
@@ -494,7 +883,8 @@ export function createPayments({
     /** The payment as the page waiting for it should see it. */
     async refresh(payment: OnlinePayment, now = Date.now()) {
       const asked = payment.checkedAt?.getTime() ?? 0;
-      if (now - asked < POLL_EVERY_MS) return payment;
+      const every = payment.provider === "mercadopago" ? POLL_EVERY_MS : GATEWAY_POLL_EVERY_MS;
+      if (now - asked < every) return payment;
       return watched(payment, now) ? recover(payment, now) : settle(payment, now);
     },
 
@@ -503,9 +893,63 @@ export function createPayments({
       const [payment] = await db
         .select()
         .from(onlinePayments)
-        .where(eq(onlinePayments.orderId, orderId));
+        .where(
+          and(eq(onlinePayments.orderId, orderId), eq(onlinePayments.provider, "mercadopago")),
+        );
       if (!payment) return;
       await (payment.status === "pending" ? settle(payment) : recover(payment));
+    },
+
+    /**
+     * Wompi says a transaction changed. The signature only spares looking up what anybody
+     * sends: what counts is what Wompi's API answers. False if it isn't signed by Wompi.
+     */
+    async wompiNotified(event: unknown) {
+      const { data } = (event ?? {}) as {
+        data?: { transaction?: { id?: unknown; reference?: unknown } | null } | null;
+      };
+      const found = await findCharged("wompi", data?.transaction?.reference);
+      // Not ours: the account can have other sales.
+      if (!found) return true;
+      const keys = readCredentials<WompiCredentials>(found.account);
+      if (!keys) return true;
+      if (!wompiEventIsAuthentic(event, keys.eventsSecret)) return false;
+      const id = data?.transaction?.id;
+      if (typeof id !== "string" || id.length > 100) return true;
+      // Kept in case Wompi can't be asked right now: the next sweep looks this one up.
+      await db
+        .update(onlinePayments)
+        .set({ transactionId: id })
+        .where(
+          and(
+            eq(onlinePayments.id, found.payment.id),
+            inArray(onlinePayments.status, ["pending", ...RELEASED]),
+          ),
+        );
+      await catchUp({ ...found.payment, transactionId: id });
+      return true;
+    },
+
+    /** Factus Pay says a collection was paid. False if the key isn't the account's. */
+    async factusPayNotified(key: string, body: unknown) {
+      const { data } = (body ?? {}) as { data?: { reference_code?: unknown } | null };
+      const found = await findCharged("factus_pay", data?.reference_code);
+      if (!found) return true;
+      if (!sameSecret(key, factusPayWebhookKey(config, found.account.id))) return false;
+      await catchUp(found.payment);
+      return true;
+    },
+
+    /** The customer comes back from Wompi. Returns the page of the business to send them to. */
+    async wompiReturned(paymentId: string, transactionId: string | undefined) {
+      const found = await findCharged("wompi", paymentId);
+      if (!found) return null;
+      await catchUp(found.payment, transactionId?.slice(0, 100) || undefined);
+      const [business] = await db
+        .select({ slug: businesses.slug })
+        .from(businesses)
+        .where(eq(businesses.id, found.payment.businessId));
+      return business ? `/${business.slug}?payment=${found.payment.id}` : null;
     },
 
     /** What a customer left waiting to be paid, with the appointments it holds. */
@@ -560,6 +1004,107 @@ export function createPayments({
         )
         .orderBy(desc(onlinePayments.createdAt))
         .limit(20),
+
+    /** Money waiting for the business to decide about it, and what it decided before. */
+    unresolved: (businessId: string) =>
+      db
+        .select({
+          id: onlinePayments.id,
+          provider: onlinePayments.provider,
+          reference: sql<string>`coalesce(${onlinePayments.transactionId}, ${onlinePayments.id})`,
+          amount:
+            sql<number>`coalesce(${onlinePayments.receivedAmount}, ${onlinePayments.amount})`.mapWith(
+              Number,
+            ),
+          currency: onlinePayments.currency,
+          status: onlinePayments.status,
+          reason: onlinePayments.unresolvedReason,
+          paidAt: onlinePayments.paidAt,
+          resolution: onlinePayments.resolution,
+          resolutionNote: onlinePayments.resolutionNote,
+          resolvedAt: onlinePayments.resolvedAt,
+          resolvedByName: users.name,
+          code: appointments.code,
+          startsAt: appointments.startsAt,
+          firstName: customers.firstName,
+          lastName: customers.lastName,
+          phone: customers.phone,
+          email: customers.email,
+        })
+        .from(onlinePayments)
+        .leftJoin(appointments, eq(appointments.id, onlinePayments.appointmentId))
+        .leftJoin(customers, eq(customers.id, appointments.customerId))
+        .leftJoin(users, eq(users.id, onlinePayments.resolvedBy))
+        .where(
+          and(
+            eq(onlinePayments.businessId, businessId),
+            inArray(onlinePayments.status, ["unresolved", "resolved"]),
+          ),
+        )
+        // What's waiting comes first, so it can't be pushed out of the list.
+        .orderBy(desc(onlinePayments.status), desc(onlinePayments.paidAt))
+        .limit(50),
+
+    /**
+     * Writes down what the business did with money that couldn't keep its appointment: gave it
+     * back outside OpenTurnly, or keeps it as a deposit of the customer. Only once.
+     */
+    async resolve(
+      businessId: string,
+      paymentId: string,
+      input: PaymentResolutionInput,
+      userId: string | null,
+    ) {
+      await db.transaction(async (tx) => {
+        const theirs = and(
+          eq(onlinePayments.id, paymentId),
+          eq(onlinePayments.businessId, businessId),
+        );
+        const [resolved] = await tx
+          .update(onlinePayments)
+          .set({
+            status: "resolved",
+            resolution: input.resolution,
+            resolutionNote: input.note,
+            resolvedAt: new Date(),
+            resolvedBy: userId,
+          })
+          .where(and(theirs, eq(onlinePayments.status, "unresolved")))
+          .returning();
+        if (!resolved) {
+          const [found] = await tx.select().from(onlinePayments).where(theirs);
+          throw found
+            ? apiError(409, "payment_already_resolved")
+            : apiError(404, "payment_not_found");
+        }
+        if (input.resolution !== "credited") return;
+        const [appointment] = resolved.appointmentId
+          ? await tx.select().from(appointments).where(eq(appointments.id, resolved.appointmentId))
+          : [];
+        const amount =
+          resolved.unresolvedReason === "mismatch" ? resolved.receivedAmount : resolved.amount;
+        // Throwing undoes the change above.
+        if (!appointment || !amount) throw apiError(409, "payment_cannot_credit");
+        const [deposit] = await tx
+          .insert(deposits)
+          .values({
+            businessId,
+            customerId: appointment.customerId,
+            // Free to pay for any other appointment of theirs.
+            appointmentId: null,
+            locationId: appointment.locationId,
+            amount,
+            method: "online",
+            note: `${PROVIDER_NAMES[resolved.provider]} ${resolved.transactionId ?? resolved.id}`,
+            createdBy: userId,
+          })
+          .returning({ id: deposits.id });
+        await tx
+          .update(onlinePayments)
+          .set({ depositId: deposit?.id })
+          .where(eq(onlinePayments.id, resolved.id));
+      });
+    },
 
     /** Catches up with the open payments: lost notifications and customers who never paid. */
     async sweep(now = Date.now()) {
@@ -616,6 +1161,34 @@ export function createPayments({
             console.error("payments: could not recover", payment.id, (error as Error).message),
         );
       }
+
+      // Disconnected accounts keep their credentials only while a payment may need looking up.
+      await db
+        .update(paymentAccounts)
+        .set({ encryptedCredentials: null })
+        .where(
+          and(
+            isNotNull(paymentAccounts.disconnectedAt),
+            isNotNull(paymentAccounts.encryptedCredentials),
+            notExists(
+              db
+                .select({ id: onlinePayments.id })
+                .from(onlinePayments)
+                .where(
+                  and(
+                    eq(onlinePayments.accountId, paymentAccounts.id),
+                    or(
+                      eq(onlinePayments.status, "pending"),
+                      and(
+                        inArray(onlinePayments.status, RELEASED),
+                        gt(onlinePayments.closedAt, new Date(now - LATE_WATCH_MS)),
+                      ),
+                    ),
+                  ),
+                ),
+            ),
+          ),
+        );
     },
   };
 }

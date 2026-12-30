@@ -65,6 +65,12 @@ export function useBook(slug: string, takeProof: () => Promise<string>) {
         throw error;
       }
     },
+    // The business stopped offering it since the page was opened: show what's left.
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === "payment_method_unavailable") {
+        queryClient.invalidateQueries({ queryKey: ["public", slug] });
+      }
+    },
     // Times change after any booking attempt, successful or not.
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["public", slug, "availability"] }),
   });

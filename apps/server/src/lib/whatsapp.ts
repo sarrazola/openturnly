@@ -1,13 +1,16 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import {
+  WHATSAPP_ATTENDANCE_TEMPLATE,
   WHATSAPP_LANGUAGES,
   WHATSAPP_TEMPLATES,
+  whatsappAttendanceTemplateComponents,
   whatsappTemplateComponents,
   whatsappVariableNames,
 } from "@openturnly/core";
 import type { Config } from "../config.ts";
 import type { Db } from "../db/client.ts";
 import { type WhatsappConnection, whatsappConnections } from "../db/schema.ts";
+import { createKapso, type Kapso, type KapsoSender } from "./kapso.ts";
 import { decryptSecret } from "./secrets.ts";
 
 const TIMEOUT_MS = 10_000;
@@ -23,6 +26,8 @@ export type WhatsappSender = {
   wabaId: string | null;
   accessToken: string;
 };
+
+export type ResolvedWhatsappSender = ({ provider: "meta" } & WhatsappSender) | KapsoSender;
 
 export type WhatsappTemplate = {
   name: string;
@@ -124,7 +129,16 @@ async function graph(
 export type Whatsapp = ReturnType<typeof createWhatsapp>;
 
 /** Talks to WhatsApp for the install: which number to use, and sending on it. */
-export function createWhatsapp({ db, config }: { db: Db; config: Config }) {
+export function createWhatsapp({
+  db,
+  config,
+  kapso: givenKapso,
+}: {
+  db: Db;
+  config: Config;
+  kapso?: Kapso;
+}) {
+  const kapso = givenKapso ?? createKapso({ db, config });
   let profile: { at: number; value: WhatsappProfile } | null = null;
 
   const defaultSender = (): WhatsappSender | null =>
@@ -201,6 +215,51 @@ export function createWhatsapp({ db, config }: { db: Db; config: Config }) {
       return defaultSender();
     },
 
+    /**
+     * Resolves the sender for a specific business honoring its provider override
+     * (`inherit` | `meta` | `kapso`). Never falls back from one provider to the other.
+     */
+    async senderForBusiness(businessId: string): Promise<ResolvedWhatsappSender | null> {
+      const { effective } = await kapso.resolveEffectiveProvider(businessId);
+      if (effective === "kapso") {
+        return kapso.senderForBusiness(businessId);
+      }
+      const meta = await this.sender();
+      return meta ? { provider: "meta", ...meta } : null;
+    },
+
+    async sendResolved(
+      sender: ResolvedWhatsappSender,
+      message: {
+        to: string;
+        template: string;
+        language: string;
+        variables: readonly WhatsappVariable[];
+        callback?: string;
+      },
+    ): Promise<WhatsappSend> {
+      if (sender.provider === "kapso") {
+        return kapso.sendTemplate(sender, message);
+      }
+      return this.send(sender, message);
+    },
+
+    async templatesForBusiness(businessId: string) {
+      const { effective } = await kapso.resolveEffectiveProvider(businessId);
+      const sender = await this.senderForBusiness(businessId);
+      if (!sender) {
+        return {
+          provider: effective,
+          source: null,
+          templates: [] as WhatsappTemplate[],
+          error: null as string | null,
+        };
+      }
+      const list =
+        sender.provider === "kapso" ? await kapso.templates(sender) : await this.templates(sender);
+      return { provider: effective, source: sender.source, ...list };
+    },
+
     async send(
       sender: WhatsappSender,
       message: {
@@ -273,13 +332,16 @@ export function createWhatsapp({ db, config }: { db: Db; config: Config }) {
      * Asks WhatsApp to approve the ready-made templates a number doesn't have yet. Returns
      * the first refusal, if any: the ones before it were already sent for review.
      */
-    async createTemplates(sender: WhatsappSender) {
+    async createTemplates(sender: WhatsappSender, { includeAttendance = false } = {}) {
       if (!sender.wabaId) return { created: 0, error: "whatsapp_account_missing" };
       const existing = await this.templates(sender);
       if (existing.error) return { created: 0, error: existing.error };
       const have = new Set(existing.templates.map((item) => `${item.name}:${item.language}`));
       let created = 0;
-      for (const template of WHATSAPP_TEMPLATES) {
+      const definitions = includeAttendance
+        ? [...WHATSAPP_TEMPLATES, WHATSAPP_ATTENDANCE_TEMPLATE]
+        : WHATSAPP_TEMPLATES;
+      for (const template of definitions) {
         for (const language of WHATSAPP_LANGUAGES) {
           if (have.has(`${template.name}:${language}`)) continue;
           const answer = await graph(
@@ -291,7 +353,10 @@ export function createWhatsapp({ db, config }: { db: Db; config: Config }) {
               language,
               category: "UTILITY",
               parameter_format: "named",
-              components: whatsappTemplateComponents(template, language),
+              components:
+                template.name === WHATSAPP_ATTENDANCE_TEMPLATE.name
+                  ? whatsappAttendanceTemplateComponents(language)
+                  : whatsappTemplateComponents(template, language),
             },
           );
           if (answer.error) return { created, error: answer.error };

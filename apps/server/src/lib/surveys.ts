@@ -129,10 +129,24 @@ export function surveyState(survey: Survey, now: number): SurveyState {
 /** A sent survey by its link's code, with what the page shows about the visit. */
 export async function findSentSurvey(db: Db, code: string) {
   const [row] = await db
-    .select({ survey: surveys, appointment: appointments, business: businesses })
+    .select({
+      survey: surveys,
+      appointment: appointments,
+      business: businesses,
+      googleReviewUrl: locations.googleReviewUrl,
+      surveyAlertAt: locations.surveyAlertAt,
+    })
     .from(surveys)
     .innerJoin(appointments, eq(appointments.id, surveys.appointmentId))
     .innerJoin(businesses, eq(businesses.id, surveys.businessId))
+    .leftJoin(
+      locations,
+      and(
+        eq(locations.id, appointments.locationId),
+        eq(locations.businessId, surveys.businessId),
+        eq(locations.active, true),
+      ),
+    )
     .where(and(eq(surveys.code, code.trim().toUpperCase()), isNotNull(surveys.sentAt)));
   return row ?? null;
 }
@@ -143,12 +157,18 @@ export async function answerSurvey(
   survey: Survey,
   answer: { rating: number; comment?: string | null },
   now: number,
+  alertAt: number | null = null,
 ): Promise<SurveyState> {
   const state = surveyState(survey, now);
   if (state !== "open") return state;
   const [saved] = await db
     .update(surveys)
-    .set({ rating: answer.rating, comment: answer.comment ?? null, answeredAt: new Date(now) })
+    .set({
+      rating: answer.rating,
+      comment: answer.comment ?? null,
+      answeredAt: new Date(now),
+      needsFollowUp: alertAt !== null && answer.rating <= alertAt,
+    })
     .where(
       and(
         eq(surveys.id, survey.id),
@@ -188,6 +208,9 @@ export async function surveyResults(
       rating: surveys.rating,
       comment: surveys.comment,
       answeredAt: surveys.answeredAt,
+      needsFollowUp: surveys.needsFollowUp,
+      resolvedAt: surveys.resolvedAt,
+      resolution: surveys.resolution,
       appointment: {
         id: appointments.id,
         code: appointments.code,
@@ -226,6 +249,9 @@ export async function surveyResults(
       rating: row.rating as number,
       comment: row.comment,
       answeredAt: row.answeredAt,
+      ...(row.needsFollowUp
+        ? { followUp: { resolvedAt: row.resolvedAt, resolution: row.resolution } }
+        : {}),
       appointment: row.appointment,
       customer: row.customer,
     })),

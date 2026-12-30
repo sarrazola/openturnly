@@ -1,8 +1,13 @@
-import { isDateString, surveyAnswerSchema, surveySettingsSchema } from "@openturnly/core";
-import { eq } from "drizzle-orm";
+import {
+  isDateString,
+  locationReviewSchema,
+  surveyAnswerSchema,
+  surveySettingsSchema,
+} from "@openturnly/core";
+import { and, eq, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { type Business, businesses } from "../db/schema.ts";
+import { type Business, businesses, locations, surveys } from "../db/schema.ts";
 import { type AppEnv, apiError, type BusinessEnv, type Deps, parseBody } from "../lib/http.ts";
 import { imageUrls } from "../lib/images.ts";
 import { answerSurvey, findSentSurvey, surveyResults, surveyState } from "../lib/surveys.ts";
@@ -28,6 +33,38 @@ const settingsOf = (business: Business) => ({
 export function surveyRoutes({ db }: Deps) {
   return new Hono<BusinessEnv>()
     .get("/settings", (c) => c.json(settingsOf(c.get("business"))))
+    .patch("/locations/:id", async (c) => {
+      const input = await parseBody(c, locationReviewSchema);
+      const [saved] = await db
+        .update(locations)
+        .set({ ...input, updatedAt: new Date() })
+        .where(
+          and(eq(locations.id, c.req.param("id")), eq(locations.businessId, c.get("business").id)),
+        )
+        .returning({ id: locations.id });
+      if (!saved) throw apiError(404, "location_not_found");
+      return c.json({ ok: true });
+    })
+    .patch("/:id/resolve", async (c) => {
+      const { resolution } = await parseBody(
+        c,
+        z.object({ resolution: z.string().trim().min(1).max(500) }),
+      );
+      const [saved] = await db
+        .update(surveys)
+        .set({ resolvedAt: new Date(), resolution })
+        .where(
+          and(
+            eq(surveys.id, c.req.param("id")),
+            eq(surveys.businessId, c.get("business").id),
+            eq(surveys.needsFollowUp, true),
+            isNull(surveys.resolvedAt),
+          ),
+        )
+        .returning({ id: surveys.id });
+      if (!saved) throw apiError(404, "survey_not_found");
+      return c.json({ ok: true });
+    })
     .patch("/settings", async (c) => {
       const input = await parseBody(c, surveySettingsSchema);
       const [business] = await db
@@ -67,8 +104,8 @@ export function surveyPublicRoutes({ db }: Deps) {
 
   return new Hono<AppEnv>()
     .get("/:code", async (c) => {
-      const { survey, appointment, business } = await find(c.req.param("code"));
-      const { logoUrl } = await imageUrls(db, business.id, business.slug);
+      const { survey, appointment, business, googleReviewUrl } = await find(c.req.param("code"));
+      const { logoUrl, coverUrl } = await imageUrls(db, business.id, business.slug);
       return c.json({
         state: surveyState(survey, Date.now()),
         business: {
@@ -77,7 +114,9 @@ export function surveyPublicRoutes({ db }: Deps) {
           locale: business.locale,
           timezone: business.timezone,
           brandColor: business.brandColor,
+          pageTheme: business.pageTheme,
           logoUrl,
+          coverUrl,
         },
         visit: {
           startsAt: appointment.startsAt,
@@ -85,14 +124,15 @@ export function surveyPublicRoutes({ db }: Deps) {
           professional: appointment.resourceName,
         },
         rating: survey.rating,
+        ...(survey.answeredAt && googleReviewUrl ? { googleReviewUrl } : {}),
       });
     })
     .post("/:code", async (c) => {
-      const { survey } = await find(c.req.param("code"));
+      const { survey, googleReviewUrl, surveyAlertAt } = await find(c.req.param("code"));
       const answer = await parseBody(c, surveyAnswerSchema);
-      const state = await answerSurvey(db, survey, answer, Date.now());
+      const state = await answerSurvey(db, survey, answer, Date.now(), surveyAlertAt);
       if (state === "answered") throw apiError(409, "survey_answered");
       if (state === "closed") throw apiError(410, "survey_closed");
-      return c.json({ ok: true });
+      return c.json({ ok: true, ...(googleReviewUrl ? { googleReviewUrl } : {}) });
     });
 }

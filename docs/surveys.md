@@ -14,6 +14,22 @@ the menu.
 
 The same tab shows what the customer will see.
 
+## Google reviews and private follow-up
+
+Under **Reviews and follow-up**, each location can offer its own Google review link.
+Copy it from [the Business Profile](https://support.google.com/business/answer/3474122).
+The accepted forms are `https://g.page/r/<id>/review` and
+`https://search.google.com/local/writereview?placeid=<id>`.
+
+Everyone who answers sees the same invitation when enabled. The customer chooses
+whether to open Google and writes their own review there. The survey never sends a
+rating, comment or customer details to Google. This keeps the invitation consistent
+with [Google's policy on genuine engagement](https://support.google.com/contributionpolicy/answer/7400114).
+
+**Internal follow-up** works independently. A threshold of 2 flags new answers of one
+or two stars in **Responses**. Filter by pending responses, record a private note and
+mark the matter resolved. Changing the threshold affects future responses only.
+
 ## Sending them
 
 A survey goes out in a [workflow](workflows.md) that runs **when an appointment ends**, so

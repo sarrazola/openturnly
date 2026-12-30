@@ -3,6 +3,8 @@ import {
   appointmentEvent,
   bookingDetailsSchema,
   bookingSchema,
+  bookingTip,
+  choosePaymentProvider,
   formatPhone,
   icsFile,
   instantToZoned,
@@ -28,6 +30,7 @@ import {
   businesses,
   locationServices,
   locations,
+  menuSettings,
   type OnlinePayment,
   onlinePayments,
   resourceLocations,
@@ -47,7 +50,16 @@ import { businessCountry } from "../lib/holidays.ts";
 import { type AppEnv, apiError, type Deps, parseBody, validateWith } from "../lib/http.ts";
 import { findImage, imageUrls, photoUrls } from "../lib/images.ts";
 import { listLocations, resolveLocation } from "../lib/locations.ts";
+import { canStillPay } from "../lib/payments.ts";
 import { bookingRules, loadSchedules } from "../lib/schedules.ts";
+import {
+  bookingPageForms,
+  checkBookingForm,
+  createSubmission,
+  findServiceForm,
+  formToken,
+  waitingFormToken,
+} from "../lib/service-forms.ts";
 
 /** Longest range the booking calendar can ask for at once. */
 const MAX_AVAILABILITY_DAYS = 62;
@@ -168,7 +180,8 @@ export function publicRoutes({
           : rows.filter((row) => row.listed),
       );
     // Payment settings only mean something while the business can be paid here.
-    const accepting = await payments.accepting(business.id);
+    const paymentMethods = await payments.methods(business);
+    const accepting = paymentMethods.length > 0;
 
     // An online service needs someone whose calendar can make the call.
     const online = new Set(catalog.filter((service) => service.mode === "online").map((s) => s.id));
@@ -213,6 +226,8 @@ export function publicRoutes({
     const working = new Set(bookableLocations.flatMap((place) => place.professionalIds));
     const photos = await photoUrls(db, business.slug, [...working]);
     return {
+      // Who the customer can pay with, the default one first.
+      paymentMethods: paymentMethods.map(({ provider, testMode }) => ({ provider, testMode })),
       locations: bookableLocations,
       services: catalog
         .filter((service) => bookable.has(service.id))
@@ -263,6 +278,7 @@ export function publicRoutes({
       resourceName: appointment.resourceName,
       priceAmount: appointment.priceAmount,
       discountAmount: appointment.discountAmount,
+      ...(appointment.onlineTip ? { onlineTip: appointment.onlineTip } : {}),
       currency: business.currency,
       location,
       mode: appointment.mode,
@@ -283,6 +299,11 @@ export function publicRoutes({
           .leftJoin(locations, eq(locations.id, appointments.locationId))
           .where(eq(appointments.id, payment.appointmentId))
       : [];
+    // The link to a form still waiting, handed over only with the confirmation.
+    const waiting =
+      booked?.appointment.status === "confirmed"
+        ? await waitingFormToken(db, config.secret, booked.appointment.id)
+        : null;
     return {
       payment: {
         id: payment.id,
@@ -290,13 +311,22 @@ export function publicRoutes({
         amount: payment.amount,
         currency: payment.currency,
         expiresAt: payment.expiresAt,
-        checkoutUrl: payment.status === "pending" ? payment.checkoutUrl : null,
+        checkoutUrl: canStillPay(payment) ? payment.checkoutUrl : null,
+        provider: payment.provider,
+        /** To pay without leaving the page: a QR and the key to copy instead of scanning it. */
+        qrImage: canStillPay(payment) ? payment.qrImage : null,
+        brebKey: canStillPay(payment) ? payment.brebKey : null,
+        /** The last try was turned down; the time is still held until `expiresAt`. */
+        declined: payment.status === "pending" && payment.declined,
       },
       appointment: booked
-        ? bookedView(booked.appointment, business, {
-            name: booked.location?.name ?? null,
-            address: booked.location?.address ?? null,
-          })
+        ? {
+            ...bookedView(booked.appointment, business, {
+              name: booked.location?.name ?? null,
+              address: booked.location?.address ?? null,
+            }),
+            ...(waiting ? { formToken: waiting } : {}),
+          }
         : null,
     };
   };
@@ -306,7 +336,22 @@ export function publicRoutes({
       .get("/businesses/:slug", async (c) => {
         const business = await findBusiness(c.req.param("slug"));
         const link = await findLink(business, c.req.query("link"));
+        const [menu] =
+          link || !business.menuEnabled
+            ? []
+            : await db
+                .select({ published: menuSettings.published })
+                .from(menuSettings)
+                .where(eq(menuSettings.businessId, business.id));
+        const catalog = await loadCatalog(business, link);
+        const serviceForms = await bookingPageForms(
+          db,
+          business.id,
+          catalog.services.map((s) => s.id),
+        );
         return c.json({
+          ...(Object.keys(serviceForms).length > 0 ? { serviceForms } : {}),
+          ...(menu?.published ? { menuPublished: true } : {}),
           link: link ? { slug: link.slug, name: link.name, description: link.description } : null,
           business: {
             name: business.name,
@@ -321,11 +366,12 @@ export function publicRoutes({
             maxAdvanceDays: business.maxAdvanceDays,
             country: businessCountry(business),
             bookingForm: business.bookingForm,
+            ...(business.onlineTipsEnabled ? { onlineTipsEnabled: true } : {}),
             brandColor: business.brandColor,
             pageTheme: business.pageTheme,
             ...(await imageUrls(db, business.id, business.slug)),
           },
-          ...(await loadCatalog(business, link)),
+          ...catalog,
         });
       })
 
@@ -489,6 +535,8 @@ export function publicRoutes({
         const service = await findActiveService(business, input.serviceId);
         const link = await findLink(business, input.link);
         if (!offered(service, link, Boolean(key))) throw apiError(404, "service_not_found");
+        const form = await findServiceForm(db, business.id, service.id);
+        const filled = form ? checkBookingForm(form, input.serviceForm, Boolean(key)) : null;
         const now = Date.now();
         const startsAt = zonedTimeToInstant(input.date, parseTime(input.time), business.timezone);
         const endsAt = startsAt + service.durationMin * 60_000;
@@ -499,10 +547,24 @@ export function publicRoutes({
           fresh: true,
         });
         // An AI agent books for the customer and has no way to send them to pay.
-        const takesPayment =
-          !key && service.paymentMode !== "none" && (await payments.accepting(business.id));
+        const paymentMethods =
+          !key && service.paymentMode !== "none" ? await payments.methods(business) : [];
+        const takesPayment = paymentMethods.length > 0;
+        if (input.tipPercent && (!business.onlineTipsEnabled || !takesPayment)) {
+          throw apiError(400, "validation_failed", { tipPercent: "invalid_value" });
+        }
+        if (
+          takesPayment &&
+          input.paymentProvider &&
+          !paymentMethods.some(({ provider }) => provider === input.paymentProvider)
+        ) {
+          throw apiError(409, "payment_method_unavailable");
+        }
+        const methodFor = (amount: number) =>
+          choosePaymentProvider(paymentMethods, amount, business.currency, input.paymentProvider);
 
         const dropped: OnlinePayment[] = [];
+        let formId: string | null = null;
         const { appointment, held, resumed } = await db.transaction(async (tx) => {
           // One booking at a time per business: the next one waits here and then sees
           // this appointment when it re-checks the slot, so a time can't be taken twice.
@@ -518,13 +580,17 @@ export function publicRoutes({
                 open.appointment.locationId === location.id &&
                 open.appointment.startsAt.getTime() === startsAt &&
                 (input.resourceId === null || open.appointment.resourceId === input.resourceId);
-              const owes = paymentDueNow(service, service.priceAmount ?? 0, input.payNow);
+              const dueForService = paymentDueNow(service, service.priceAmount ?? 0, input.payNow);
+              const tip = bookingTip(dueForService, input.tipPercent);
+              const owes = dueForService + tip;
               if (
                 same &&
                 takesPayment &&
                 !input.giftCode &&
-                open.payment.checkoutUrl &&
+                canStillPay(open.payment, now) &&
+                open.payment.provider === methodFor(owes)?.provider &&
                 open.payment.amount === owes &&
+                open.appointment.onlineTip === tip &&
                 open.payment.expiresAt.getTime() > now
               ) {
                 return { appointment: open.appointment, held: open.payment, resumed: true };
@@ -601,9 +667,18 @@ export function publicRoutes({
 
           const price = service.priceAmount ?? 0;
           const discountAmount = gift ? discountFor(gift, price) : 0;
-          const due = takesPayment
+          const dueForService = takesPayment
             ? paymentDueNow(service, price - discountAmount, input.payNow)
             : 0;
+          const onlineTip = bookingTip(dueForService, input.tipPercent);
+          if (input.tipPercent && (!onlineTip || !resourceId)) {
+            throw apiError(400, "validation_failed", { tipPercent: "invalid_value" });
+          }
+          const due = dueForService + onlineTip;
+
+          const method = due > 0 ? methodFor(due) : null;
+          // Booking without the payment the service asks for isn't an option.
+          if (due > 0 && !method) throw apiError(409, "payment_amount_unsupported");
 
           const [created] = await tx
             .insert(appointments)
@@ -620,6 +695,7 @@ export function publicRoutes({
               resourceName: resource?.name ?? null,
               priceAmount: service.priceAmount,
               discountAmount,
+              onlineTip,
               giftCardId: gift?.id ?? null,
               answers,
               source: key ? "agent" : "online",
@@ -634,12 +710,14 @@ export function publicRoutes({
             })
             .returning();
           if (!created) throw apiError(500, "internal_error");
+          if (form) formId = await createSubmission(tx, created, form, filled, now);
           const payment =
-            due > 0
+            due > 0 && method
               ? await payments.hold(tx, {
                   business,
                   appointmentId: created.id,
                   amount: due,
+                  method,
                   now,
                 })
               : null;
@@ -672,7 +750,16 @@ export function publicRoutes({
         view.meetingUrl = (await calendar.appointmentChanged(appointment.id)).meetingUrl;
         await automations.emit(appointment.id, "created");
         await notifications.appointmentBooked(appointment.id, null);
-        return c.json({ appointment: view, payment: null }, 201);
+        return c.json(
+          {
+            appointment: {
+              ...view,
+              ...(formId && !filled ? { formToken: formToken(config.secret, formId) } : {}),
+            },
+            payment: null,
+          },
+          201,
+        );
       })
 
       /** How a payment stands, for the page the customer comes back to from paying. */

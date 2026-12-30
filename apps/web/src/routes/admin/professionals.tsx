@@ -4,14 +4,25 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { Avatar } from "../../components/avatar.tsx";
+import { BookingQr } from "../../components/booking-qr.tsx";
 import { Checklist } from "../../components/checklist.tsx";
 import { useConfirm } from "../../components/confirm.tsx";
 import { EmptyState, Modal, PageHeader, Switch } from "../../components/controls.tsx";
 import { type Column, DataTable, IdentityCell } from "../../components/data-table.tsx";
 import { toast } from "../../components/toast.tsx";
-import { Alert, Badge, Button, Field, Input, Select, Spinner } from "../../components/ui.tsx";
+import {
+  Alert,
+  Badge,
+  Button,
+  CopyField,
+  Field,
+  Input,
+  Select,
+  Spinner,
+} from "../../components/ui.tsx";
 import { WeeklyHoursEditor } from "../../components/weekly-hours.tsx";
 import type { Professional, WeeklyRange } from "../../lib/api.ts";
+import { DEFAULT_BRAND } from "../../lib/brand.ts";
 import {
   type LocationHours,
   useHoursAt,
@@ -24,7 +35,7 @@ import {
 import { formatDuration } from "../../lib/format.ts";
 import { errorMessage, type FieldErrors, fieldMessage, validate } from "../../lib/forms.ts";
 import { prepareImage } from "../../lib/images.ts";
-import { useBusinessContext } from "./business.tsx";
+import { publicUrl, useBusinessContext } from "./business.tsx";
 
 export function ProfessionalsPage() {
   const { t } = useTranslation();
@@ -230,6 +241,9 @@ function ProfessionalForm({
   const [photo, setPhoto] = useState<Blob | null | undefined>(undefined);
   const [errors, setErrors] = useState<FieldErrors>({});
   const workplaces = locations.filter((location) => locationIds.includes(location.id));
+  const directUrl = professional?.active
+    ? `${publicUrl(business.slug)}?professional=${encodeURIComponent(professional.id)}`
+    : null;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -494,6 +508,24 @@ function ProfessionalForm({
           </div>
         </div>
       </form>
+      {professional && directUrl && (
+        <details className="mt-5 border-t border-zinc-100 pt-4">
+          <summary className="cursor-pointer text-sm font-medium text-brand-700">
+            {t("professionals.directLink")}
+          </summary>
+          <div className="mt-3 space-y-3">
+            <CopyField value={directUrl} label={t("professionals.directLink")} />
+            <BookingQr
+              url={directUrl}
+              color={business.brandColor ?? DEFAULT_BRAND}
+              logoUrl={business.logoUrl}
+              name={professional.name}
+              locale={business.locale}
+              fileName={`qr-${business.slug}-${professional.id}`}
+            />
+          </div>
+        </details>
+      )}
     </Modal>
   );
 }

@@ -8,6 +8,16 @@ All notable changes to OpenTurnly are documented here. The format follows
 
 ### Added
 
+- **WhatsApp** gains an optional Kapso connection, guided or manual setup and interactive
+  attendance replies. Meta remains the default for existing and new installations.
+- **Online payments in Colombia** support Wompi Checkout and Factus Pay QR and Bre-B
+  alongside Mercado Pago. Businesses can offer voluntary tips at booking.
+- **Optional booking tools** include professional QR codes, a waiting list with walk-ins,
+  prepaid session packs and versioned service forms with conditional steps and consent.
+- **Menus and reservations** let businesses publish selected items and manage the
+  availability of tables, rooms, booths and equipment.
+- **Surveys** can invite every respondent to review a location on Google. Staff can flag
+  and resolve low ratings privately.
 - **Do you take appointments here?**: owners and admins say which professional they are in each
   business from **My account → Google Calendar**, without going through **Professionals**.
 - **Click the calendar to book**: clicking a free half hour, or a day of the month, offers

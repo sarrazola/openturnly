@@ -1,8 +1,11 @@
 import {
   AUTOMATION_EVENTS,
+  businessWhatsappProviderSchema,
   emailConnectionSchema,
   emailTemplate,
   emailTestSchema,
+  kapsoCreateTemplatesSchema,
+  kapsoInstallProviderSchema,
   normalizePhone,
   renderEmailText,
   renderTemplate,
@@ -37,12 +40,14 @@ import {
 } from "../lib/http.ts";
 import { encryptSecret } from "../lib/secrets.ts";
 import { createToken } from "../lib/tokens.ts";
+import { kapsoRoutes, presentKapsoConnection } from "./kapso.ts";
 
 /**
  * My account → Channels: how the install reaches customers. It belongs to whoever runs the
  * install, not to one business: every business sends through what's set here.
  */
-export function channelRoutes({ db, config, whatsapp, email, sms }: Deps) {
+export function channelRoutes(deps: Deps) {
+  const { db, config, whatsapp, kapso, email, sms } = deps;
   /** A test needs a business's name and data to fill the message with. */
   const anyBusiness = async () => {
     const [business] = await db.select().from(businesses).limit(1);
@@ -131,6 +136,30 @@ export function channelRoutes({ db, config, whatsapp, email, sms }: Deps) {
 
       .get("/whatsapp", async (c) => c.json(await whatsappOverview()))
 
+      .get("/whatsapp/provider", async (c) => {
+        const [defaultProvider, metaSender, kapsoSender] = await Promise.all([
+          kapso.getInstallDefaultProvider(),
+          whatsapp.sender(),
+          kapso.installSender(),
+        ]);
+        return c.json({
+          defaultProvider,
+          metaActive: metaSender?.source ?? null,
+          kapsoActive: kapsoSender ? ("own" as const) : null,
+        });
+      })
+
+      .put("/whatsapp/provider", async (c) => {
+        const input = await parseBody(c, kapsoInstallProviderSchema);
+        const defaultProvider = await kapso.setInstallDefaultProvider(input.defaultProvider);
+        return c.json({ defaultProvider });
+      })
+
+      .route(
+        "/whatsapp/kapso",
+        kapsoRoutes(deps, () => null),
+      )
+
       /** Saves the install's number; it's used once `connect` verifies it. */
       .put("/whatsapp", async (c) => {
         const input = await parseBody(c, whatsappConnectionSchema);
@@ -214,7 +243,16 @@ export function channelRoutes({ db, config, whatsapp, email, sms }: Deps) {
         if (!sender) throw apiError(409, "whatsapp_not_connected");
         // The environment's account is managed outside the panel.
         if (sender.source !== "own") throw apiError(403, "forbidden");
-        const { created, error } = await whatsapp.createTemplates(sender);
+        const raw = await c.req.text();
+        let input = { includeAttendance: false };
+        if (raw.trim()) {
+          try {
+            input = kapsoCreateTemplatesSchema.parse(JSON.parse(raw));
+          } catch {
+            throw apiError(400, "invalid_json");
+          }
+        }
+        const { created, error } = await whatsapp.createTemplates(sender, input);
         const { templates } = await whatsapp.templates(sender);
         return c.json({ created, error, templates });
       })
@@ -414,11 +452,13 @@ export function channelRoutes({ db, config, whatsapp, email, sms }: Deps) {
 }
 
 /** What a business's admins need to build a flow: what's connected, and its templates. */
-export function businessChannelRoutes({ whatsapp, email, sms }: Deps) {
+export function businessChannelRoutes(deps: Deps) {
+  const { config, whatsapp, kapso, email, sms } = deps;
   return new Hono<BusinessEnv>()
     .get("/", async (c) => {
+      const businessId = c.get("business").id;
       const [whatsappSender, emailSender, smsSender] = await Promise.all([
-        whatsapp.sender(),
+        whatsapp.senderForBusiness(businessId),
         email.sender(),
         sms.sender(),
       ]);
@@ -428,9 +468,40 @@ export function businessChannelRoutes({ whatsapp, email, sms }: Deps) {
         sms: smsSender?.source ?? null,
       });
     })
-    .get("/whatsapp-templates", async (c) => {
-      const sender = await whatsapp.sender();
-      if (!sender) return c.json({ source: null, templates: [], error: null });
-      return c.json({ source: sender.source, ...(await whatsapp.templates(sender)) });
-    });
+    .get("/whatsapp-templates", async (c) =>
+      c.json(await whatsapp.templatesForBusiness(c.get("business").id)),
+    )
+    .get("/whatsapp", async (c) => {
+      const business = c.get("business");
+      const [resolved, metaSender, installKapso, ownKapso] = await Promise.all([
+        kapso.resolveEffectiveProvider(business.id),
+        whatsapp.sender(),
+        kapso.installSender(),
+        kapso.findConnection(business.id),
+      ]);
+      return c.json({
+        provider: resolved.override,
+        effectiveProvider: resolved.effective,
+        installDefault: resolved.installDefault,
+        installHasMeta: Boolean(metaSender),
+        installHasKapso: Boolean(installKapso),
+        connection: presentKapsoConnection(config.appUrl, ownKapso),
+      });
+    })
+    .put("/whatsapp/provider", async (c) => {
+      if (c.get("access").apiKey) throw apiError(403, "forbidden");
+      const business = c.get("business");
+      const input = await parseBody(c, businessWhatsappProviderSchema);
+      await kapso.setBusinessProviderOverride(business.id, input.provider);
+      const resolved = await kapso.resolveEffectiveProvider(business.id);
+      return c.json({
+        provider: resolved.override,
+        effectiveProvider: resolved.effective,
+        installDefault: resolved.installDefault,
+      });
+    })
+    .route(
+      "/whatsapp/kapso",
+      kapsoRoutes<BusinessEnv>(deps, (c) => c.get("business")),
+    );
 }

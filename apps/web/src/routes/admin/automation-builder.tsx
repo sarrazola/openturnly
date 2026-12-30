@@ -1652,6 +1652,23 @@ function WhatsappPanel({
           {preview}
         </div>
       )}
+      <div className="rounded-lg border border-zinc-200 bg-zinc-50/70 px-3 py-2.5">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[13px] font-medium text-zinc-800">
+              {t("automations.whatsapp.attendanceTitle")}
+            </p>
+            <p className="mt-0.5 text-xs text-zinc-500">
+              {t("automations.whatsapp.attendanceHint")}
+            </p>
+          </div>
+          <Toggle
+            checked={Boolean(step.attendanceConfirmation)}
+            label={t("automations.whatsapp.attendanceTitle")}
+            onChange={(checked) => onChange({ attendanceConfirmation: checked })}
+          />
+        </div>
+      </div>
       <p className="text-xs text-zinc-500">{t("automations.whatsapp.recipient")}</p>
       <div className="space-y-2">
         <TestAppointmentPicker value={testWith} onChange={onTestWith} />

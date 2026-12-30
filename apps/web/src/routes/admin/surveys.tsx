@@ -29,6 +29,7 @@ import {
 } from "../../lib/surveys.ts";
 import { useTab } from "../../lib/tabs.ts";
 import { useBusinessContext } from "./business.tsx";
+import { FollowUp, LocationReviews } from "./location-reviews.tsx";
 
 const TABS = ["responses", "settings"] as const;
 
@@ -82,6 +83,7 @@ function Responses({ onSetUp }: { onSetUp: () => void }) {
   const locations = useLocations(business.id).data ?? [];
   const [resourceId, setResourceId] = useState("");
   const [locationId, setLocationId] = useState("");
+  const [pendingOnly, setPendingOnly] = useState(false);
   const results = useSurveyResults(business.id, {
     from: period.start,
     to: period.end,
@@ -89,6 +91,10 @@ function Responses({ onSetUp }: { onSetUp: () => void }) {
     locationId,
   });
 
+  const pending =
+    results.data?.responses.filter(
+      (response) => response.followUp && !response.followUp.resolvedAt,
+    ) ?? [];
   if (settings.isPending) return <Spinner />;
   if (settings.data && !settings.data.enabled && results.data?.summary.sent === 0) {
     return (
@@ -213,6 +219,17 @@ function Responses({ onSetUp }: { onSetUp: () => void }) {
               </Card>
             </div>
 
+            {pending.length > 0 && (
+              <label className="flex w-fit cursor-pointer items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
+                <input
+                  type="checkbox"
+                  className="accent-amber-800"
+                  checked={pendingOnly}
+                  onChange={(event) => setPendingOnly(event.target.checked)}
+                />
+                {t("reviews.pendingOnly", { count: pending.length })}
+              </label>
+            )}
             {results.data.responses.length === 0 ? (
               <EmptyState
                 icon={<MessageSquareText className="size-5" />}
@@ -221,14 +238,16 @@ function Responses({ onSetUp }: { onSetUp: () => void }) {
               />
             ) : (
               <Card className="divide-y divide-zinc-100">
-                {results.data.responses.map((response) => (
-                  <ResponseRow
-                    key={response.id}
-                    response={response}
-                    language={language}
-                    showLocation={locations.length > 1}
-                  />
-                ))}
+                {(pendingOnly && pending.length ? pending : results.data.responses).map(
+                  (response) => (
+                    <ResponseRow
+                      key={response.id}
+                      response={response}
+                      language={language}
+                      showLocation={locations.length > 1}
+                    />
+                  ),
+                )}
               </Card>
             )}
           </>
@@ -282,6 +301,7 @@ function ResponseRow({
           {" · "}
           {day} · {appointment.code}
         </p>
+        {response.followUp && <FollowUp response={response} />}
       </div>
     </div>
   );
@@ -332,6 +352,7 @@ function Settings() {
             )}
           </Field>
         </SettingsCard>
+        <LocationReviews />
         <SettingsCard title={t("surveys.howTitle")} description={t("surveys.howBody")}>
           <ol className="list-decimal space-y-1.5 pl-5 text-sm text-zinc-600">
             <li>{t("surveys.howStep1")}</li>

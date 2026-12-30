@@ -6,7 +6,10 @@ import {
   cashMovements,
   locationServices,
   locations,
+  menuSettings,
   resourceLocations,
+  restaurantBookings,
+  restaurantTables,
   sales,
   stockMovements,
   weeklyHours,
@@ -150,7 +153,22 @@ export function locationRoutes({ db }: Deps) {
       if (history > 0) {
         throw apiError(409, "location_in_use");
       }
-      await db.delete(locations).where(eq(locations.id, location.id));
+      await db.transaction(async (tx) => {
+        // Keep a simultaneous table booking from disappearing in the cascade.
+        await tx
+          .select()
+          .from(menuSettings)
+          .where(eq(menuSettings.businessId, businessId))
+          .for("update");
+        const [reservation] = await tx
+          .select({ id: restaurantBookings.id })
+          .from(restaurantTables)
+          .innerJoin(restaurantBookings, eq(restaurantBookings.tableId, restaurantTables.id))
+          .where(eq(restaurantTables.locationId, location.id))
+          .limit(1);
+        if (reservation) throw apiError(409, "location_in_use");
+        await tx.delete(locations).where(eq(locations.id, location.id));
+      });
       return c.body(null, 204);
     });
 }

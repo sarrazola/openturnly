@@ -131,12 +131,19 @@ updates, read the [self-hosting guide](docs/self-hosting.md), or follow the
   automation platform, a CRM, a WhatsApp bot or your own API ([docs/workflows.md](docs/workflows.md)).
 - **WhatsApp reminders and confirmations** on your own number, through WhatsApp's Cloud API
   ([docs/whatsapp.md](docs/whatsapp.md)).
+- **Optional [Kapso](docs/kapso.md)** connections and interactive attendance replies.
+  Meta remains the default. A business can choose its own provider.
 - **Email reminders and confirmations** through any provider that takes SMTP
   ([docs/email.md](docs/email.md)).
 - **Text message reminders and confirmations** through Twilio, with what each one cost
   ([docs/sms.md](docs/sms.md)).
 - **Online payments** at booking, a deposit or the full price, straight to the business's own
   Mercado Pago account ([docs/payments.md](docs/payments.md)).
+- **[Wompi and Factus Pay](docs/colombian-payments.md)** for Colombian businesses. Customers
+  can choose among the payment methods enabled for their booking.
+- **[Optional booking tools](docs/optional-booking-tools.md)** including QR codes for individual
+  professionals, waiting lists, walk-ins, tips, service forms, memberships, digital menus,
+  reservations for tables and other resources, and follow-up after surveys.
 - **Google Calendar** for each person on the team, in a calendar per business or their main one,
   and **online services** with a Google Meet call made when they're booked
   ([docs/google-calendar.md](docs/google-calendar.md)).

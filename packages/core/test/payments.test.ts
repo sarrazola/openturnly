@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { paymentDueNow, servicePaymentProblem } from "../src/payments.ts";
+import {
+  choosePaymentProvider,
+  PAYMENT_PROVIDERS,
+  type PaymentProvider,
+  paymentDueNow,
+  servicePaymentProblem,
+} from "../src/payments.ts";
 
 describe("paymentDueNow", () => {
   const service = (paymentMode: "none" | "optional" | "deposit" | "full", depositAmount = 0) => ({
@@ -47,5 +53,28 @@ describe("servicePaymentProblem", () => {
     expect(
       servicePaymentProblem({ paymentMode: "deposit", depositAmount: 20_000 }, 50_000),
     ).toBeNull();
+  });
+});
+
+describe("choosePaymentProvider", () => {
+  const methods = PAYMENT_PROVIDERS.map((provider) => ({ provider }));
+  const choose = (amount: number, asked?: PaymentProvider, currency = "COP") =>
+    choosePaymentProvider(methods, amount, currency, asked)?.provider ?? null;
+
+  it("prefers Mercado Pago unless another is asked for", () => {
+    expect(choose(50_000)).toBe("mercadopago");
+    expect(choose(50_000, "wompi")).toBe("wompi");
+  });
+
+  it("keeps Factus Pay between 1,000 and 12,100,000 pesos", () => {
+    expect(choose(999, "factus_pay")).toBeNull();
+    expect(choose(1_000, "factus_pay")).toBe("factus_pay");
+    expect(choose(12_100_000, "factus_pay")).toBe("factus_pay");
+    expect(choose(12_100_001, "factus_pay")).toBeNull();
+  });
+
+  it("keeps the Colombian ones to pesos", () => {
+    expect(choose(50_000, "wompi", "MXN")).toBeNull();
+    expect(choose(50_000, undefined, "MXN")).toBe("mercadopago");
   });
 });

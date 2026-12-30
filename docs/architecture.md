@@ -145,7 +145,8 @@ arrive at `/api/public/whatsapp` signed with the app secret.
 Online payments (`src/lib/payments.ts`, [payments.md](payments.md)) belong to each business, not
 to the install. Booking holds the time as `pending_payment`; the order's state at Mercado Pago is
 what counts, read when the customer comes back, on a notification and on every sweep, so a lost
-notification changes nothing.
+notification changes nothing. Wompi and Factus Pay (`src/lib/payment-gateways.ts`,
+[colombian-payments.md](colombian-payments.md)) follow the same steps with their own accounts.
 
 ## Validation and errors
 

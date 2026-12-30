@@ -1,5 +1,5 @@
 import type { saleSchema } from "@openturnly/core";
-import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, lt, sql } from "drizzle-orm";
 import type { z } from "zod";
 import type { Db } from "../db/client.ts";
 import {
@@ -23,6 +23,12 @@ import { usableGiftCard } from "./gift-cards.ts";
 import { apiError } from "./http.ts";
 import { lockStock, moveStock } from "./inventory.ts";
 import { resolveLocation } from "./locations.ts";
+import {
+  recordMembershipRedemptions,
+  redeemedAppointments,
+  validateMembershipPayments,
+  voidMembershipEffectsForSale,
+} from "./memberships.ts";
 import type { Queryable } from "./schedules.ts";
 
 type SaleInput = z.output<typeof saleSchema>;
@@ -77,6 +83,9 @@ export async function createSale(
     if (closed) throw closedError(closed);
     if ((await chargedAppointments(tx, appointmentIds)).size > 0) {
       throw apiError(409, "appointment_paid");
+    }
+    if ((await redeemedAppointments(tx, appointmentIds)).size > 0) {
+      throw apiError(409, "membership_already_redeemed");
     }
 
     const location = await resolveLocation(
@@ -192,7 +201,9 @@ export async function createSale(
     const total = subtotal - input.discountAmount;
     const tipAmount = input.tips.reduce((sum, tip) => sum + tip.amount, 0);
 
-    const payments = input.payments.filter((payment) => payment.amount > 0);
+    const payments = input.payments.filter(
+      (payment) => payment.amount > 0 || payment.method === "membership",
+    );
     const paid = payments.reduce((sum, payment) => sum + payment.amount, 0);
     if (paid !== total + tipAmount) {
       throw apiError(400, "payments_mismatch", { payments: "payments_mismatch" });
@@ -216,8 +227,7 @@ export async function createSale(
       if (payment.method !== "deposit") continue;
       const deposit = used.find((row) => row.id === payment.depositId);
       if (
-        !deposit ||
-        deposit.status !== "active" ||
+        deposit?.status !== "active" ||
         deposit.appliedSaleId !== null ||
         deposit.customerId !== customerId
       ) {
@@ -226,6 +236,60 @@ export async function createSale(
       if (deposit.amount !== payment.amount) {
         throw apiError(400, "validation_failed", { payments: "deposit_amount" });
       }
+    }
+
+    // Online tips belong to the appointment. A cashier must not spend one on another
+    // visit or turn it into a discount on the service by omitting the tip line.
+    const otherVisits = used.flatMap((deposit) =>
+      deposit.method === "online" &&
+      deposit.appointmentId &&
+      !appointmentIds.includes(deposit.appointmentId)
+        ? [deposit.appointmentId]
+        : [],
+    );
+    if (otherVisits.length > 0) {
+      const [tipped] = await tx
+        .select({ id: appointments.id })
+        .from(appointments)
+        .where(
+          and(
+            eq(appointments.businessId, business.id),
+            inArray(appointments.id, otherVisits),
+            inArray(appointments.status, ["confirmed", "no_show"]),
+            gt(appointments.onlineTip, 0),
+          ),
+        )
+        .limit(1);
+      if (tipped) throw apiError(409, "deposit_unavailable");
+    }
+    const tippedIds = charged.filter((a) => a.onlineTip > 0).map((a) => a.id);
+    const activeTips = tippedIds.length
+      ? await tx
+          .select({ id: deposits.id, appointmentId: deposits.appointmentId })
+          .from(deposits)
+          .where(
+            and(
+              eq(deposits.businessId, business.id),
+              eq(deposits.method, "online"),
+              eq(deposits.status, "active"),
+              inArray(deposits.appointmentId, tippedIds),
+            ),
+          )
+      : [];
+    const prepaid = new Map<string, number>();
+    for (const visit of charged) {
+      if (!visit.onlineTip || !visit.resourceId) continue;
+      const active = activeTips.find((d) => d.appointmentId === visit.id);
+      if (!active) continue; // A returned deposit no longer covers a tip.
+      if (!depositIds.includes(active.id)) throw apiError(409, "deposit_unavailable");
+      prepaid.set(visit.resourceId, (prepaid.get(visit.resourceId) ?? 0) + visit.onlineTip);
+    }
+    for (const [person, minimum] of prepaid) {
+      const recorded = input.tips
+        .filter((tip) => tip.resourceId === person)
+        .reduce((sum, tip) => sum + tip.amount, 0);
+      if (recorded < minimum)
+        throw apiError(400, "payments_mismatch", { tips: "payments_mismatch" });
     }
 
     // A discount code used at the counter, and gift cards paying with what they have left.
@@ -246,6 +310,17 @@ export async function createSale(
         throw apiError(409, "gift_card_balance", { payments: String(card.remaining ?? 0) });
       }
     }
+    const plannedMemberships = await validateMembershipPayments(
+      tx,
+      business,
+      customerId,
+      lines,
+      payments,
+      charged,
+      total -
+        used.reduce((sum, deposit) => sum + deposit.amount, 0) +
+        [...prepaid.values()].reduce((sum, amount) => sum + amount, 0),
+    );
 
     const [sale] = await tx
       .insert(sales)
@@ -301,6 +376,7 @@ export async function createSale(
           amount: payment.amount,
           depositId: payment.method === "deposit" ? (payment.depositId ?? null) : null,
           giftCardId: payment.method === "gift_card" ? (payment.giftCardId ?? null) : null,
+          membershipId: payment.method === "membership" ? (payment.membershipId ?? null) : null,
         })),
       );
     }
@@ -310,6 +386,7 @@ export async function createSale(
         .set({ appliedSaleId: sale.id })
         .where(inArray(deposits.id, depositIds));
     }
+    await recordMembershipRedemptions(tx, business.id, sale.id, soldBy, plannedMemberships);
     return sale.id;
   });
 }
@@ -336,6 +413,7 @@ export async function nextSaleNumber(tx: Queryable, businessId: string) {
  */
 export async function voidSale(db: Db, businessId: string, saleId: string) {
   await db.transaction(async (tx) => {
+    await lockSales(tx, businessId);
     const [voided] = await tx
       .update(sales)
       .set({ status: "void", voidedAt: new Date() })
@@ -362,6 +440,7 @@ export async function voidSale(db: Db, businessId: string, saleId: string) {
     if (sold.length > 0) {
       await tx.update(giftCards).set({ active: false }).where(inArray(giftCards.id, sold));
     }
+    await voidMembershipEffectsForSale(tx, businessId, saleId);
     // Products sold go back on the shelf.
     const returned = await tx
       .select({ productId: saleItems.productId, quantity: saleItems.quantity })

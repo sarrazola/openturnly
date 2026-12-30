@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { hoursProblem, MAX_HIDDEN_PERCENT } from "./availability.ts";
 import { EMAIL_PORTS, EMAIL_PROVIDER_IDS, EMAIL_TEMPLATE_NAMES } from "./email.ts";
-import { SERVICE_PAYMENT_MODES } from "./payments.ts";
+import { formSubmissionSchema } from "./forms.ts";
+import { PAYMENT_PROVIDERS, PAYMENT_RESOLUTIONS, SERVICE_PAYMENT_MODES } from "./payments.ts";
 import { normalizePhone } from "./phone.ts";
 import { checkSlug } from "./slug.ts";
 import { SMS_TEMPLATE_NAMES } from "./sms.ts";
 import { addDays, isDateString, isTimeString, parseTime } from "./time.ts";
+import { WHATSAPP_PROVIDER_OVERRIDES, WHATSAPP_PROVIDERS } from "./whatsapp.ts";
 
 export const LOCALES = ["es", "en"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -429,6 +431,10 @@ export const businessUpdateSchema = businessCreateSchema.partial().extend({
   pageTheme: z.enum(PAGE_THEMES).optional(),
   bookingForm: bookingFormSchema.optional(),
   eventDetails: eventDetailsSchema.optional(),
+  waitingListEnabled: z.boolean().optional(),
+  menuEnabled: z.boolean().optional(),
+  membershipsEnabled: z.boolean().optional(),
+  onlineTipsEnabled: z.boolean().optional(),
 });
 export type BusinessUpdateInput = z.infer<typeof businessUpdateSchema>;
 
@@ -734,6 +740,7 @@ const customerTimeZone = z.string().max(64).refine(isValidTimeZone).optional().c
  */
 export const staffBookingSchema = z
   .object({
+    waitingId: z.string().min(1).optional(),
     /** Needed when the business has more than one active location. */
     locationId: z.string().min(1).optional(),
     serviceId: z.string().min(1),
@@ -753,6 +760,23 @@ export const staffBookingSchema = z
     path: ["customerId"],
   });
 export type StaffBookingInput = z.input<typeof staffBookingSchema>;
+
+export const waitingEntrySchema = z
+  .object({
+    locationId: z.string().min(1),
+    serviceId: z.string().min(1),
+    date: calendarDate,
+    earliest: timeOfDay,
+    latest: timeOfDay,
+    walkIn: z.boolean(),
+    customerId: z.string().min(1).optional(),
+    customer: customerFields.omit({ notes: true }).superRefine(requireContact).optional(),
+  })
+  .refine(
+    (input) =>
+      Boolean(input.customerId) !== Boolean(input.customer) && input.earliest <= input.latest,
+    "invalid_range",
+  );
 
 /** An answer, kept with the appointment together with the question as it was asked. */
 export type BookingAnswer = { id: string; label: string; value: string };
@@ -871,10 +895,16 @@ export const bookingSchema = z.object({
     gender: z.string().nullish(),
   }),
   answers: z.record(z.string(), z.string()).nullish(),
+  /** The service's own form, when it is filled in while booking (see forms.ts). */
+  serviceForm: formSubmissionSchema.optional(),
   /** A discount code the customer typed. */
   giftCode: z.string().max(40).optional(),
   /** On a service where paying online is optional: they chose to pay now. */
   payNow: z.boolean().optional(),
+  /** Optional, calculated again after discounts by the server. */
+  tipPercent: z.union([z.literal(0), z.literal(5), z.literal(10)]).optional(),
+  /** Who they chose to pay with, when the business takes payments in several ways. */
+  paymentProvider: z.enum(PAYMENT_PROVIDERS).optional(),
   /** Where the customer is, for online services. */
   customerTimeZone,
   /** Honeypot: hidden from people, filled in by bots. Must stay empty. */
@@ -891,6 +921,50 @@ export const paymentConnectionSchema = z.object({
   accessToken: z.string().trim().min(10).max(300),
 });
 export type PaymentConnectionInput = z.infer<typeof paymentConnectionSchema>;
+
+/** A Wompi key: its prefix says what it's for and which environment it belongs to. */
+const wompiKey = (pattern: RegExp) =>
+  z
+    .string()
+    .trim()
+    .max(200)
+    .refine((key) => pattern.test(key), { message: "wompi_key_invalid" });
+const isWompiTest = (key: string) => /^(pub|prv)_test_|^test_/.test(key);
+
+/** A business's own Wompi account. The four keys have to be of the same environment. */
+export const wompiAccountSchema = z
+  .object({
+    publicKey: wompiKey(/^pub_(test|prod)_[\w-]+$/),
+    privateKey: wompiKey(/^prv_(test|prod)_[\w-]+$/),
+    integritySecret: wompiKey(/^(test|prod)_integrity_[\w-]+$/),
+    eventsSecret: wompiKey(/^(test|prod)_events_[\w-]+$/),
+  })
+  .superRefine((keys, context) => {
+    for (const name of ["privateKey", "integritySecret", "eventsSecret"] as const) {
+      if (isWompiTest(keys[name]) !== isWompiTest(keys.publicKey)) {
+        context.addIssue({ code: "custom", path: [name], message: "wompi_key_environment" });
+      }
+    }
+  });
+export type WompiAccountInput = z.infer<typeof wompiAccountSchema>;
+
+/** A business's own Factus Pay account: the user its API signs in with. */
+export const factusPayAccountSchema = z.object({
+  email: z.string().trim().pipe(z.email()),
+  password: z.string().min(1).max(200),
+  testMode: z.boolean(),
+});
+export type FactusPayAccountInput = z.infer<typeof factusPayAccountSchema>;
+
+/** Turns a connected account on or off on the booking page, keeping its credentials. */
+export const paymentAccountToggleSchema = z.object({ enabled: z.boolean() });
+
+/** What the business did with money that arrived too late to keep its appointment. */
+export const paymentResolutionSchema = z.object({
+  resolution: z.enum(PAYMENT_RESOLUTIONS),
+  note: z.string().trim().min(3).max(500),
+});
+export type PaymentResolutionInput = z.infer<typeof paymentResolutionSchema>;
 
 /**
  * Access keys for a business's MCP server. "agent" is for bots that talk to customers:
@@ -1250,6 +1324,8 @@ export const whatsappActionSchema = z.object({
   language: whatsappTemplateLanguage,
   /** The text for each variable of the template, with {{field}} placeholders. */
   variables: z.array(whatsappVariable).max(MAX_WHATSAPP_VARIABLES).default([]),
+  /** Whether replies to this message confirm or decline the appointment's attendance. */
+  attendanceConfirmation: z.boolean().optional(),
 });
 export type WhatsappAction = z.output<typeof whatsappActionSchema>;
 
@@ -1396,6 +1472,66 @@ export const whatsappTestSchema = z.object({
   variables: z.array(whatsappVariable).max(MAX_WHATSAPP_VARIABLES).default([]),
 });
 export type WhatsappTestInput = z.input<typeof whatsappTestSchema>;
+
+const KAPSO_ID = /^[A-Za-z0-9_-]{3,80}$/;
+
+/** Optional Kapso connection (installation-level or per-business). Blank secrets keep saved values. */
+export const kapsoConnectionSchema = z.object({
+  phoneNumberId: z
+    .string()
+    .trim()
+    .refine((value) => value === "" || KAPSO_ID.test(value), "invalid_kapso_phone_id")
+    .default(""),
+  wabaId: z
+    .string()
+    .trim()
+    .refine((value) => value === "" || KAPSO_ID.test(value), "invalid_meta_id")
+    .default(""),
+  apiKey: z.string().trim().max(500).default(""),
+  webhookSecret: z.string().trim().max(255).default(""),
+});
+export type KapsoConnectionInput = z.input<typeof kapsoConnectionSchema>;
+
+export const kapsoInstallProviderSchema = z.object({
+  defaultProvider: z.enum(WHATSAPP_PROVIDERS),
+});
+export type KapsoInstallProviderInput = z.input<typeof kapsoInstallProviderSchema>;
+
+export const businessWhatsappProviderSchema = z.object({
+  provider: z.enum(WHATSAPP_PROVIDER_OVERRIDES),
+});
+export type BusinessWhatsappProviderInput = z.input<typeof businessWhatsappProviderSchema>;
+
+export const kapsoSetupLinkSchema = z.object({
+  metaBillingMode: z.enum(["customer_managed", "partner_managed"]).default("customer_managed"),
+  provisionPhoneNumber: z.boolean().default(false),
+});
+export type KapsoSetupLinkInput = z.input<typeof kapsoSetupLinkSchema>;
+
+export const kapsoSelectNumberSchema = z.object({
+  phoneNumberId: z
+    .string()
+    .trim()
+    .refine((value) => KAPSO_ID.test(value), "invalid_kapso_phone_id"),
+  wabaId: z
+    .string()
+    .trim()
+    .refine((value) => value === "" || KAPSO_ID.test(value), "invalid_meta_id")
+    .default(""),
+});
+export type KapsoSelectNumberInput = z.input<typeof kapsoSelectNumberSchema>;
+
+export const kapsoCreateTemplatesSchema = z.object({
+  includeAttendance: z.boolean().default(false),
+});
+export type KapsoCreateTemplatesInput = z.input<typeof kapsoCreateTemplatesSchema>;
+
+export const whatsappAttendanceRequestSchema = z.object({
+  mode: z.enum(["interactive", "template"]).default("interactive"),
+  template: whatsappTemplateName.optional(),
+  language: z.enum(LOCALES).optional(),
+});
+export type WhatsappAttendanceRequestInput = z.input<typeof whatsappAttendanceRequestSchema>;
 
 const EMAIL_HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 
@@ -1563,9 +1699,14 @@ export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 export const MONEY_METHODS = [...PAYMENT_METHODS, "online"] as const;
 export type MoneyMethod = (typeof MONEY_METHODS)[number];
 /** Plus what a sale can be paid with besides money: a deposit left before. */
-export const SALE_PAYMENT_METHODS = [...PAYMENT_METHODS, "deposit", "gift_card"] as const;
+export const SALE_PAYMENT_METHODS = [
+  ...PAYMENT_METHODS,
+  "deposit",
+  "gift_card",
+  "membership",
+] as const;
 export type SalePaymentMethod = (typeof SALE_PAYMENT_METHODS)[number];
-export const SALE_ITEM_KINDS = ["service", "product", "gift_card"] as const;
+export const SALE_ITEM_KINDS = ["service", "product", "gift_card", "membership"] as const;
 export type SaleItemKind = (typeof SALE_ITEM_KINDS)[number];
 
 /** An amount in minor currency units. */
@@ -1600,6 +1741,8 @@ export const salePaymentSchema = z.object({
   depositId: z.string().min(1).optional(),
   /** For "gift_card": the card whose balance pays. */
   giftCardId: z.string().min(1).optional(),
+  /** For "membership": the session pass redeeming one session. */
+  membershipId: z.string().min(1).optional(),
 });
 
 /**
@@ -1699,6 +1842,63 @@ export const giftCardPatchSchema = z
     note: optionalText(300),
   })
   .partial();
+
+// --- Memberships / session packs --------------------------------------------
+
+export const MEMBERSHIP_GRANT_KINDS = ["initial", "renewal"] as const;
+export type MembershipGrantKind = (typeof MEMBERSHIP_GRANT_KINDS)[number];
+
+export const MEMBERSHIP_REDEMPTION_STATUSES = ["active", "void"] as const;
+export type MembershipRedemptionStatus = (typeof MEMBERSHIP_REDEMPTION_STATUSES)[number];
+
+export const membershipCreateSchema = z
+  .object({
+    customerId: z.string().min(1),
+    serviceId: z.string().min(1),
+    name: optionalText(120),
+    sessionsTotal: z.number().int().min(1).max(500),
+    priceAmount: money,
+    validFrom: calendarDate.nullable().default(null),
+    validUntil: calendarDate.nullable().default(null),
+    /** How it was paid for, recorded as a sale; null when complimentary or already settled. */
+    paidWith: z.enum(PAYMENT_METHODS).nullable().default(null),
+    locationId: z.string().min(1).optional(),
+    note: optionalText(300),
+  })
+  .refine((pack) => !pack.validFrom || !pack.validUntil || pack.validFrom <= pack.validUntil, {
+    message: "end_before_start",
+    path: ["validUntil"],
+  });
+export type MembershipCreateInput = z.input<typeof membershipCreateSchema>;
+
+export const membershipPatchSchema = z
+  .object({
+    active: z.boolean(),
+    name: z.string().trim().min(1).max(120),
+    validFrom: calendarDate.nullable(),
+    validUntil: calendarDate.nullable(),
+    note: optionalText(300),
+  })
+  .partial();
+export type MembershipPatchInput = z.input<typeof membershipPatchSchema>;
+
+/** Manual renewal: adds sessions and optionally extends validity, with no automatic charges. */
+export const membershipRenewSchema = z.object({
+  sessions: z.number().int().min(1).max(500),
+  priceAmount: money,
+  validUntil: calendarDate.nullable().optional(),
+  paidWith: z.enum(PAYMENT_METHODS).nullable().default(null),
+  locationId: z.string().min(1).optional(),
+  note: optionalText(300),
+});
+export type MembershipRenewInput = z.input<typeof membershipRenewSchema>;
+
+/** Direct redemption of one session, optionally linked to an appointment. */
+export const membershipRedeemSchema = z.object({
+  appointmentId: z.string().min(1).nullable().default(null),
+  note: optionalText(300),
+});
+export type MembershipRedeemInput = z.input<typeof membershipRedeemSchema>;
 
 // --- Products and stock -------------------------------------------------------
 
@@ -2021,6 +2221,20 @@ export const surveySettingsSchema = z.object({
     .optional(),
 });
 export type SurveySettingsInput = z.infer<typeof surveySettingsSchema>;
+
+/** Only direct Google Business Profile review links, never redirects or arbitrary sites. */
+export const googleReviewLink = z
+  .string()
+  .trim()
+  .max(512)
+  .regex(
+    /^https:\/\/(?:g\.page\/r\/[A-Za-z0-9_-]+\/review\/?|search\.google\.com\/local\/writereview\?placeid=[A-Za-z0-9_-]+)$/,
+  );
+
+export const locationReviewSchema = z.object({
+  googleReviewUrl: googleReviewLink.nullable(),
+  surveyAlertAt: z.number().int().min(1).max(5).nullable(),
+});
 
 /** A customer's answer: 1 to 5 stars and, if they want, a comment. */
 export const surveyAnswerSchema = z.object({

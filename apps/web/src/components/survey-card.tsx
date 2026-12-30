@@ -9,6 +9,7 @@ import { Button, Textarea } from "./ui.tsx";
 export type SurveyState = "open" | "answered" | "closed";
 
 export type SurveyCardProps = {
+  googleReviewUrl?: string;
   business: { name: string; logoUrl: string | null };
   visit: { startsAt: string; service: string; professional: string | null; timezone: string };
   state: SurveyState;
@@ -109,6 +110,7 @@ function StarPicker({
  * and a comment. The same card shows the thanks, a closed link and, in the panel, a preview.
  */
 export function SurveyCard({
+  googleReviewUrl,
   business,
   visit,
   state,
@@ -179,6 +181,16 @@ export function SurveyCard({
             <StarPicker value={done ? rating : (answered ?? 0)} t={t} readOnly />
             <h1 className="text-lg font-semibold text-zinc-900">{t("survey.thanksTitle")}</h1>
             <p className="text-sm text-zinc-600">{t("survey.thanksBody")}</p>
+            {googleReviewUrl && (
+              <a
+                className="mt-1 text-sm font-medium text-brand-700 underline underline-offset-4"
+                href={googleReviewUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t("reviews.leaveReview")}
+              </a>
+            )}
           </div>
         ) : (
           <form

@@ -44,6 +44,7 @@ import {
 import type { CalendarSync } from "./calendar-sync.ts";
 import { isInternalAddress } from "./client-ip.ts";
 import type { Email } from "./email.ts";
+import type { Kapso } from "./kapso.ts";
 import type { Payments } from "./payments.ts";
 import type { Sms, SmsMessageState } from "./sms.ts";
 import { markSurveySent, surveyCodeFor, surveyHold, surveyUrl, usesSurveyLink } from "./surveys.ts";
@@ -219,6 +220,7 @@ export function buildPayload(
       template: action.template,
       language: action.language,
       variables: whatsappVariables(action.variables, values),
+      ...(action.attendanceConfirmation ? { attendanceConfirmation: true } : {}),
     };
   }
   if (action.type === "email") {
@@ -337,6 +339,8 @@ type SendResult = {
   retry?: boolean;
   /** For a message: the business's own account or the install's. */
   account?: "own" | "default";
+  provider?: "meta" | "kapso";
+  phoneNumberId?: string;
   /** The install held it back (see DefaultAccountMeter): it's skipped, not failed. */
   held?: boolean;
 };
@@ -358,6 +362,7 @@ export function createAutomations({
   db,
   config,
   whatsapp,
+  kapso = null,
   email,
   sms,
   payments,
@@ -367,6 +372,7 @@ export function createAutomations({
   db: Db;
   config: Config;
   whatsapp: Whatsapp;
+  kapso?: Kapso | null;
   email: Email;
   sms: Sms;
   /** Open payments are caught up on every sweep, which frees times nobody paid for. */
@@ -376,7 +382,11 @@ export function createAutomations({
   /** Holds back and counts messages on the install's own accounts; none: all go out. */
   meter?: DefaultAccountMeter | null;
 }) {
-  type SendContext = { businessId: string; deliveryId: string | null };
+  type SendContext = {
+    businessId: string;
+    deliveryId: string | null;
+    appointmentId?: string | null;
+  };
 
   /** Null when a message may go out on the install's account; otherwise why it can't. */
   const holdBack = async (
@@ -534,20 +544,25 @@ export function createAutomations({
     });
     const { to, template, language, variables } = payload;
     if (typeof to !== "string" || !to) return refuse("whatsapp_no_phone");
-    const sender = await whatsapp.sender();
+    const sender = await whatsapp.senderForBusiness(context.businessId);
     if (!sender) return refuse("whatsapp_not_connected");
     if (sender.source === "default") {
       const held = await holdBack("whatsapp", to, context);
       if (held) return held;
     }
-    const result = await whatsapp.send(sender, {
+    const result = await whatsapp.sendResolved(sender, {
       to,
       template: String(template),
       language: String(language),
       variables: (variables ?? []) as WhatsappVariable[],
       callback,
     });
-    return { ...result, account: sender.source };
+    return {
+      ...result,
+      account: sender.source,
+      provider: sender.provider,
+      phoneNumberId: sender.phoneNumberId,
+    };
   };
 
   /** Sends a queued email, or says why it can't go. */
@@ -745,7 +760,11 @@ export function createAutomations({
       const hold = await surveyHold(db, business, survey, now);
       if (hold) return skip(hold);
     }
-    const context = { businessId: business.id, deliveryId: delivery.id };
+    const context = {
+      businessId: business.id,
+      deliveryId: delivery.id,
+      appointmentId: delivery.appointmentId,
+    };
     const result =
       action.type === "whatsapp"
         ? await sendWhatsapp(delivery.payload, delivery.id, context)
@@ -778,6 +797,34 @@ export function createAutomations({
             : { nextAttemptAt: new Date(now + retryIn) }),
       })
       .where(eq(automationDeliveries.id, delivery.id));
+    if (
+      action.type === "whatsapp" &&
+      result.ok &&
+      result.messageId &&
+      delivery.payload.attendanceConfirmation === true &&
+      delivery.appointmentId &&
+      kapso &&
+      "provider" in result &&
+      result.provider &&
+      result.phoneNumberId
+    ) {
+      const [appt] = await db
+        .select({ endsAt: appointments.endsAt, status: appointments.status })
+        .from(appointments)
+        .where(eq(appointments.id, delivery.appointmentId));
+      if (appt && appt.status === "confirmed") {
+        await kapso.createPendingConfirmation({
+          businessId: business.id,
+          appointmentId: delivery.appointmentId,
+          deliveryId: delivery.id,
+          provider: result.provider,
+          phoneNumberId: result.phoneNumberId,
+          customerPhone: String(delivery.payload.to ?? ""),
+          expiresAt: appt.endsAt,
+          outboundMessageId: result.messageId,
+        });
+      }
+    }
     if (survey && result.ok) await markSurveySent(db, business, survey, now);
     // Texts count once their price is known (recordSmsState); the rest right away.
     if (
@@ -965,15 +1012,32 @@ export function createAutomations({
     },
 
     /** Records what WhatsApp reports about messages sent from here; others are ignored. */
-    async recordWhatsappStatuses(updates: WhatsappStatusUpdate[]) {
+    async recordWhatsappStatuses(
+      updates: WhatsappStatusUpdate[],
+      scope?: { businessId?: string | null },
+    ) {
       for (const update of updates) {
-        const [delivery] = await db
-          .select({
-            id: automationDeliveries.id,
-            messageStatus: automationDeliveries.messageStatus,
-          })
-          .from(automationDeliveries)
-          .where(eq(automationDeliveries.messageId, update.messageId));
+        const [delivery] = scope?.businessId
+          ? await db
+              .select({
+                id: automationDeliveries.id,
+                messageStatus: automationDeliveries.messageStatus,
+              })
+              .from(automationDeliveries)
+              .innerJoin(automations, eq(automations.id, automationDeliveries.automationId))
+              .where(
+                and(
+                  eq(automationDeliveries.messageId, update.messageId),
+                  eq(automations.businessId, scope.businessId),
+                ),
+              )
+          : await db
+              .select({
+                id: automationDeliveries.id,
+                messageStatus: automationDeliveries.messageStatus,
+              })
+              .from(automationDeliveries)
+              .where(eq(automationDeliveries.messageId, update.messageId));
         if (!delivery) continue;
         if (update.status === "failed") {
           await db
@@ -1069,6 +1133,30 @@ export function createAutomations({
               messageStatus: "messageId" in result && result.messageId && result.ok ? "sent" : null,
               channel: action.type,
               account: "account" in result ? (result.account ?? null) : null,
+            });
+          }
+          if (
+            action.type === "whatsapp" &&
+            row &&
+            row.appointment.status === "confirmed" &&
+            result.ok &&
+            "messageId" in result &&
+            result.messageId &&
+            payload.attendanceConfirmation === true &&
+            kapso &&
+            "provider" in result &&
+            result.provider &&
+            result.phoneNumberId
+          ) {
+            await kapso.createPendingConfirmation({
+              businessId: business.id,
+              appointmentId: row.appointment.id,
+              deliveryId: flow.id ? deliveryId : null,
+              provider: result.provider,
+              phoneNumberId: result.phoneNumberId,
+              customerPhone: String(payload.to ?? ""),
+              expiresAt: row.appointment.endsAt,
+              outboundMessageId: result.messageId,
             });
           }
           // A test's message on the install's account counts like any other.

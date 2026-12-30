@@ -24,6 +24,7 @@ import {
   EyeOff,
   Lock,
   Mail,
+  MessageCircle,
   Phone,
   Plus,
   ShieldAlert,
@@ -66,9 +67,11 @@ import {
   useOutsideBusy,
   useProfessionals,
   useRescheduleAppointment,
+  useSendWhatsappConfirmation,
   useServices,
   useTimeBlocks,
 } from "../../lib/catalog.ts";
+import { useBusinessChannels } from "../../lib/channels.ts";
 import { cn } from "../../lib/cn.ts";
 import { errorMessage } from "../../lib/forms.ts";
 import { useSale } from "../../lib/sales.ts";
@@ -758,6 +761,8 @@ function AppointmentDetails({
   const confirm = useConfirm();
   const cancel = useCancelAppointment(business.id);
   const noShows = useNoShow(business.id);
+  const sendWhatsappConfirmation = useSendWhatsappConfirmation(business.id);
+  const channels = useBusinessChannels(business.id);
   const [editing, setEditing] = useState(false);
   // Charging it, leaving a deposit, or looking at the sale that charged it.
   const [payment, setPayment] = useState<"charge" | "deposit" | "sale" | null>(null);
@@ -835,6 +840,14 @@ function AppointmentDetails({
     { label: t("agenda.bookedVia"), value: bookedVia(t, appointment) },
     ...(appointment.bookingLinkName
       ? [{ label: t("bookingLinks.bookedThrough"), value: appointment.bookingLinkName }]
+      : []),
+    ...(appointment.attendanceConfirmation
+      ? [
+          {
+            label: t("whatsapp.attendance.label"),
+            value: t(`whatsapp.attendance.status.${appointment.attendanceConfirmation.status}`),
+          },
+        ]
       : []),
   ];
 
@@ -987,6 +1000,43 @@ function AppointmentDetails({
         </div>
       )}
       {unpaid && <p className="mt-4 text-sm text-zinc-500">{t("agenda.pendingPaymentHint")}</p>}
+      {!cancelled &&
+        !noShow &&
+        !unpaid &&
+        !started &&
+        customer.phone &&
+        channels.data?.whatsapp && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-200 px-4 py-3">
+            <div className="min-w-0 text-sm">
+              <p className="font-medium text-zinc-900">{t("whatsapp.attendance.cardTitle")}</p>
+              <p className="text-[13px] text-zinc-500">
+                {appointment.attendanceConfirmation
+                  ? t(`whatsapp.attendance.status.${appointment.attendanceConfirmation.status}`)
+                  : t("whatsapp.attendance.cardHint")}
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={sendWhatsappConfirmation.isPending}
+              onClick={() =>
+                sendWhatsappConfirmation.mutate(
+                  { id: appointment.id, mode: "interactive" },
+                  {
+                    onSuccess: (res) => {
+                      if (res.ok) toast.success(t("whatsapp.attendance.sent"));
+                      else toast.error(res.error ?? t("whatsapp.testFailed"));
+                    },
+                    onError: (failure) => toast.error(errorMessage(t, failure)),
+                  },
+                )
+              }
+            >
+              <MessageCircle className="size-4" aria-hidden />
+              {t("whatsapp.attendance.send")}
+            </Button>
+          </div>
+        )}
       {!isProfessional && !cancelled && !noShow && !unpaid && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-200 px-4 py-3">
           {appointment.sale ? (

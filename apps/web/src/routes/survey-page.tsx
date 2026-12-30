@@ -1,23 +1,21 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router";
+import { BookingBackdrop } from "../components/booking-backdrop.tsx";
 import { SurveyCard, type SurveyState } from "../components/survey-card.tsx";
 import { Spinner } from "../components/ui.tsx";
-import { ApiError, api } from "../lib/api.ts";
+import { ApiError, api, type PublicBusiness } from "../lib/api.ts";
 import { brandStyle } from "../lib/brand.ts";
 import { useTabBrand } from "../lib/tab-brand.ts";
 
 type PublicSurvey = {
+  googleReviewUrl?: string;
   state: SurveyState;
-  business: {
-    name: string;
-    slug: string;
-    locale: string;
-    timezone: string;
-    brandColor: string | null;
-    logoUrl: string | null;
-  };
+  business: Pick<
+    PublicBusiness,
+    "name" | "slug" | "locale" | "timezone" | "brandColor" | "pageTheme" | "logoUrl" | "coverUrl"
+  >;
   visit: { startsAt: string; service: string; professional: string | null };
   rating: number | null;
 };
@@ -25,6 +23,7 @@ type PublicSurvey = {
 /** What a survey link opens: /e/<code>. In the business's language and colour. */
 export function SurveyPage() {
   const { code = "" } = useParams();
+  const queryClient = useQueryClient();
   const { i18n } = useTranslation();
   const survey = useQuery({
     queryKey: ["survey", code],
@@ -42,7 +41,11 @@ export function SurveyPage() {
     document.head.append(robots);
     return () => robots.remove();
   }, []);
-  useTabBrand(survey.data?.business.name, survey.data?.business.logoUrl);
+  const shown = survey.isSuccess ? survey.data.business : undefined;
+  useTabBrand(
+    shown?.name ?? (survey.isError ? t("survey.notFoundTitle") : t("common.loading")),
+    shown?.logoUrl,
+  );
 
   if (survey.isPending) return <Spinner className="min-h-screen" />;
   if (survey.isError) {
@@ -56,10 +59,13 @@ export function SurveyPage() {
   const { business, visit, state, rating } = survey.data;
   return (
     <div
-      className="flex min-h-screen items-start justify-center bg-gradient-to-b from-brand-50 to-zinc-50 px-3 py-8 sm:items-center sm:py-14"
+      className="relative isolate flex min-h-dvh items-start justify-center px-3 py-8 sm:items-center sm:py-14"
       style={brandStyle(business.brandColor)}
     >
+      <BookingBackdrop fixed theme={business.pageTheme} coverUrl={business.coverUrl} />
       <SurveyCard
+        key={code}
+        googleReviewUrl={survey.data.googleReviewUrl}
         business={business}
         visit={{ ...visit, timezone: business.timezone }}
         state={state}
@@ -68,9 +74,18 @@ export function SurveyPage() {
         locale={locale}
         onSubmit={async (answer) => {
           try {
-            await api(`/api/public/surveys/${encodeURIComponent(code)}`, {
-              method: "POST",
-              body: answer,
+            const saved = await api<{ googleReviewUrl?: string }>(
+              `/api/public/surveys/${encodeURIComponent(code)}`,
+              {
+                method: "POST",
+                body: answer,
+              },
+            );
+            queryClient.setQueryData<PublicSurvey>(["survey", code], {
+              ...survey.data,
+              state: "answered",
+              rating: answer.rating,
+              googleReviewUrl: saved.googleReviewUrl,
             });
           } catch (error) {
             const known =

@@ -47,6 +47,11 @@ export function fromMinorUnits(amount: number, currency: string): number {
   return amount / 10 ** currencyDigits(currency);
 }
 
+/** Voluntary online tips are based only on what the customer is paying today. */
+export function bookingTip(amount: number, percent: 0 | 5 | 10 = 0) {
+  return Math.floor((amount * percent) / 100);
+}
+
 /** 2500000 COP → "$ 25.000"; 2550 USD → "$25.50". Whole amounts drop the decimals. */
 export function formatPrice(amount: number, currency: string): string {
   const value = fromMinorUnits(amount, currency);

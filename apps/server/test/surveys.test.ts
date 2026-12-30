@@ -85,6 +85,58 @@ async function shop() {
 }
 
 describe("surveys", () => {
+  it("offers the same Google link after any rating and keeps follow-up private", async () => {
+    const { app, owner, base, saturday, book, endOf, runAfter, lastCode } = await shop();
+    const [location] = (await owner.get(`${base}/locations`)).body.locations;
+    const url = `${base}/surveys/locations/${location.id}`;
+    const googleReviewUrl = "https://g.page/r/example_id/review";
+    const settings = { googleReviewUrl, surveyAlertAt: 2 };
+    expect(
+      (
+        await owner.patch(url, {
+          ...settings,
+          googleReviewUrl: "https://g.page.evil.test/r/foo/review",
+        })
+      ).status,
+    ).toBe(400);
+    expect((await owner.patch(url, { ...settings, surveyAlertAt: 6 })).status).toBe(400);
+    expect((await owner.patch(url, settings)).status).toBe(200);
+    await owner.patch(`${base}/surveys/settings`, { enabled: true });
+    const visitor = app.client();
+    expect((await visitor.patch(url, settings)).status).toBe(401);
+    await book("10:00");
+    await book("11:00", "+57 301 123 4567", "Luis");
+    const answer = async (time: string, rating: number) => {
+      await runAfter(endOf(time));
+      const path = `/api/public/surveys/${lastCode()}`;
+      expect((await visitor.get(path)).body.googleReviewUrl).toBeUndefined();
+      const saved = await visitor.post(path, { rating });
+      expect(saved.body).toEqual({ ok: true, googleReviewUrl });
+      expect((await visitor.get(path)).body.googleReviewUrl).toBe(googleReviewUrl);
+      return path;
+    };
+    const lowPath = await answer("10:00", 2);
+    await answer("11:00", 5);
+    const list = async () =>
+      (await owner.get(`${base}/surveys?from=${saturday}&to=${saturday}`)).body.responses;
+    const responses = await list();
+    const low = responses.find((r: { rating: number }) => r.rating === 2);
+    expect(low.followUp.resolvedAt).toBeNull();
+    expect(responses.find((r: { rating: number }) => r.rating === 5).followUp).toBeUndefined();
+    const resolve = `${base}/surveys/${low.id}/resolve`;
+    expect((await owner.patch(resolve, { resolution: "Called back" })).status).toBe(200);
+    expect((await owner.patch(resolve, { resolution: "Overwrite" })).status).toBe(404);
+    expect((await list()).find((r: { id: string }) => r.id === low.id).followUp.resolution).toBe(
+      "Called back",
+    );
+    const reopened = (await visitor.get(lowPath)).body;
+    expect(JSON.stringify(reopened)).not.toContain("Called back");
+    expect(reopened.followUp).toBeUndefined();
+    expect(reopened.surveyAlertAt).toBeUndefined();
+    await owner.patch(url, { googleReviewUrl: null, surveyAlertAt: null });
+    expect((await visitor.get(lowPath)).body.googleReviewUrl).toBeUndefined();
+  });
+
   it("send one link after the appointment, take one answer and list it for the admins", async () => {
     const { app, owner, base, saturday, book, endOf, hook, runAfter, lastCode, engine } =
       await shop();
@@ -111,10 +163,18 @@ describe("surveys", () => {
       appointment: { survey_link: `http://localhost:3000/e/${code}` },
     });
 
+    await owner.patch(base, { brandColor: "#0f766e", pageTheme: "aurora" });
     const page = await visitor.get(`/api/public/surveys/${code.toLowerCase()}`);
     expect(page.body).toMatchObject({
       state: "open",
-      business: { name: expect.any(String), slug: "fte-barber" },
+      business: {
+        name: expect.any(String),
+        slug: "fte-barber",
+        brandColor: "#0f766e",
+        pageTheme: "aurora",
+        logoUrl: null,
+        coverUrl: null,
+      },
       visit: { service: "Corte", startsAt: visit.startsAt },
       rating: null,
     });

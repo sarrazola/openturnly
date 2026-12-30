@@ -11,6 +11,7 @@ import {
   Contact,
   Gift,
   Link2,
+  ListOrdered,
   MapPin,
   Menu,
   Package,
@@ -21,8 +22,10 @@ import {
   Settings,
   Star,
   Store,
+  Ticket,
   TriangleAlert,
   Users,
+  Utensils,
   Wallet,
   X,
 } from "lucide-react";
@@ -196,6 +199,12 @@ function SidebarContent({ user, collapsed }: { user: User; collapsed: boolean })
         ...(manages
           ? [
               leaf("/customers", t("nav.customers"), Contact, "customers"),
+              ...(current?.waitingListEnabled
+                ? [leaf("/waiting-list", t("waiting.title"), ListOrdered, "waiting-list")]
+                : []),
+              ...(current?.membershipsEnabled
+                ? [leaf("/memberships", t("memberships.title"), Ticket, "memberships")]
+                : []),
               {
                 ...leaf("/inventory", t("nav.inventory"), Package, "inventory"),
                 badge: lowStock > 0 ? t("nav.lowStock", { count: lowStock }) : undefined,
@@ -221,6 +230,9 @@ function SidebarContent({ user, collapsed }: { user: User; collapsed: boolean })
                 tour: "admin",
                 children: [
                   leaf("/services", t("nav.services"), Scissors, "services"),
+                  ...(current?.menuEnabled
+                    ? [leaf("/menu", t("restaurant.title"), Utensils, "menu")]
+                    : []),
                   leaf("/booking-links", t("nav.bookingLinks"), Link2, "booking-links"),
                   leaf("/professionals", t("nav.professionals"), Users, "professionals"),
                   leaf("/locations", t("nav.locations"), MapPin, "locations"),

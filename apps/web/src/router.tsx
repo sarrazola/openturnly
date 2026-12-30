@@ -52,9 +52,25 @@ export const router = createBrowserRouter([
           { path: "inventory", lazy: page("InventoryPage") },
           { path: "reports", lazy: page("ReportsPage") },
           { path: "surveys", lazy: page("SurveysPage") },
+          {
+            path: "waiting-list",
+            lazy: async () => ({
+              Component: (await import("./routes/admin/waiting-list.tsx")).WaitingListPage,
+            }),
+          },
+          {
+            path: "memberships",
+            lazy: async () => ({
+              Component: (await import("./routes/admin/memberships.tsx")).MembershipsPage,
+            }),
+          },
           { path: "customers", lazy: page("CustomersPage") },
           { path: "locations", lazy: page("LocationsPage") },
           { path: "services", lazy: page("ServicesPage") },
+          {
+            path: "menu",
+            lazy: async () => ({ Component: (await import("./routes/admin/menu.tsx")).MenuPage }),
+          },
           { path: "booking-links", lazy: page("BookingLinksPage") },
           { path: "professionals", lazy: page("ProfessionalsPage") },
           { path: "hours", lazy: page("HoursPage") },
@@ -68,6 +84,15 @@ export const router = createBrowserRouter([
   },
   // Must stay last: any other single segment is a business booking page.
   { path: "/e/:code", element: <SurveyPage /> },
+  // A service form's private link.
+  {
+    path: "/f/:token",
+    lazy: async () => ({ Component: (await import("./routes/form-page.tsx")).FormPage }),
+  },
+  {
+    path: "/:slug/menu/view",
+    lazy: async () => ({ Component: (await import("./routes/public-menu.tsx")).PublicMenu }),
+  },
   { path: "/:slug/login", lazy: page("BusinessLoginPage") },
   // One of the business's booking links: the same page, with that link's services.
   { path: "/:slug/:link", element: <PublicBookingPage /> },

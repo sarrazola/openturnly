@@ -88,8 +88,19 @@ export type Config = {
   twilioApiUrl: string;
   /** Where WhatsApp's API lives, with its version. */
   whatsappApiUrl: string;
+  /** Fixed Kapso Platform API URL (never user-configurable). */
+  kapsoPlatformApiUrl: string;
+  /** Fixed Kapso Meta-proxy WhatsApp API URL (never user-configurable). */
+  kapsoWhatsappApiUrl: string;
   /** Where Mercado Pago's API lives. */
   mercadopagoApiUrl: string;
+  /** Where Wompi's API lives, for real accounts and for its sandbox, and its payment page. */
+  wompiApiUrl: string;
+  wompiSandboxApiUrl: string;
+  wompiCheckoutUrl: string;
+  /** Where Factus Pay's API lives, for real accounts and for its sandbox. */
+  factusPayApiUrl: string;
+  factusPaySandboxApiUrl: string;
   /** Set with GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET; null without them. */
   google: GoogleSettings | null;
   /** Where Google issues and revokes tokens. */
@@ -109,7 +120,14 @@ const DEFAULT_DATA_DIR = fileURLToPath(new URL("../../../data", import.meta.url)
 const WEB_DIST_DIR = fileURLToPath(new URL("../../web/dist", import.meta.url));
 const VITE_DEV_ORIGIN = "http://localhost:5173";
 const WHATSAPP_API_URL = "https://graph.facebook.com/v25.0";
+const KAPSO_PLATFORM_API_URL = "https://api.kapso.ai/platform/v1";
+const KAPSO_WHATSAPP_API_URL = "https://api.kapso.ai/meta/whatsapp/v24.0";
 const MERCADOPAGO_API_URL = "https://api.mercadopago.com";
+const WOMPI_API_URL = "https://production.wompi.co/v1";
+const WOMPI_SANDBOX_API_URL = "https://sandbox.wompi.co/v1";
+const WOMPI_CHECKOUT_URL = "https://checkout.wompi.co/p/";
+const FACTUS_PAY_API_URL = "https://pay-api.factus.com.co";
+const FACTUS_PAY_SANDBOX_API_URL = "https://pay-api-sandbox.factus.com.co";
 const TWILIO_API_URL = "https://api.twilio.com";
 const GOOGLE_OAUTH_URL = "https://oauth2.googleapis.com";
 const GOOGLE_API_URL = "https://www.googleapis.com";
@@ -146,8 +164,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sms: loadSmsDefaults(env),
     twilioApiUrl: (env.TWILIO_API_URL || TWILIO_API_URL).replace(/\/+$/, ""),
     whatsappApiUrl: (env.WHATSAPP_API_URL || WHATSAPP_API_URL).replace(/\/+$/, ""),
+    kapsoPlatformApiUrl: (env.KAPSO_PLATFORM_API_URL || KAPSO_PLATFORM_API_URL).replace(/\/+$/, ""),
+    kapsoWhatsappApiUrl: (env.KAPSO_WHATSAPP_API_URL || KAPSO_WHATSAPP_API_URL).replace(/\/+$/, ""),
     whatsappCallbackTag: env.WHATSAPP_CALLBACK_TAG || null,
     mercadopagoApiUrl: (env.MERCADOPAGO_API_URL || MERCADOPAGO_API_URL).replace(/\/+$/, ""),
+    wompiApiUrl: (env.WOMPI_API_URL || WOMPI_API_URL).replace(/\/+$/, ""),
+    wompiSandboxApiUrl: (env.WOMPI_SANDBOX_API_URL || WOMPI_SANDBOX_API_URL).replace(/\/+$/, ""),
+    wompiCheckoutUrl: env.WOMPI_CHECKOUT_URL || WOMPI_CHECKOUT_URL,
+    factusPayApiUrl: (env.FACTUS_PAY_API_URL || FACTUS_PAY_API_URL).replace(/\/+$/, ""),
+    factusPaySandboxApiUrl: (env.FACTUS_PAY_SANDBOX_API_URL || FACTUS_PAY_SANDBOX_API_URL).replace(
+      /\/+$/,
+      "",
+    ),
     google: loadGoogleSettings(env, appUrl),
     googleOauthUrl: (env.GOOGLE_OAUTH_URL || GOOGLE_OAUTH_URL).replace(/\/+$/, ""),
     googleApiUrl: (env.GOOGLE_API_URL || GOOGLE_API_URL).replace(/\/+$/, ""),

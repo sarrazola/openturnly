@@ -132,6 +132,88 @@ async function shop(service: Record<string, unknown> = {}, connected = true) {
 }
 
 describe("online payments", () => {
+  it("releases the full online deposit as customer credit on cancellation", async () => {
+    const { owner, base, created, book, look, mercadopago, deposits } = await shop({
+      paymentMode: "deposit",
+      depositAmount: 20_000,
+    });
+    const { professional } = (
+      await owner.post(`${base}/professionals`, {
+        name: "Luis",
+        serviceIds: [created.id],
+      })
+    ).body;
+    await owner.patch(base, { onlineTipsEnabled: true });
+    const { body } = await book({ resourceId: professional.id, tipPercent: 10 });
+    (mercadopago.orders.get("ORD1") as Order).status = "processed";
+    await look(body.payment.id);
+    const [deposit] = await deposits();
+    const sale = {
+      customerId: deposit.customer.id,
+      items: [{ kind: "service", serviceId: created.id, unitPrice: 50_000 }],
+      payments: [
+        { method: "deposit", amount: 22_000, depositId: deposit.id },
+        { method: "cash", amount: 28_000 },
+      ],
+    };
+    expect((await owner.post(`${base}/sales`, sale)).body.error.code).toBe("deposit_unavailable");
+    await owner.post(`${base}/appointments/${body.appointment.id}/cancel`, {});
+    expect((await deposits())[0].onlineTip).toBeUndefined();
+    expect((await owner.post(`${base}/sales`, sale)).status).toBe(201);
+    expect((await owner.post(`${base}/deposits/${deposit.id}/void`, {})).body.error.code).toBe(
+      "deposit_used",
+    );
+  });
+
+  it("keeps an opt-in tip separate from the service all the way to checkout", async () => {
+    const { owner, base, created, book, look, mercadopago, deposits } = await shop({
+      paymentMode: "deposit",
+      depositAmount: 20_000,
+    });
+    const { professional } = (
+      await owner.post(`${base}/professionals`, {
+        name: "Luis",
+        serviceIds: [created.id],
+      })
+    ).body;
+    const resourceId = professional.id;
+    expect((await book({ resourceId, tipPercent: 10 })).status).toBe(400);
+    expect((await owner.patch(base, { onlineTipsEnabled: true })).status).toBe(200);
+    expect((await book({ resourceId, tipPercent: 15 })).status).toBe(400);
+    const { body } = await book({ resourceId, tipPercent: 10 });
+    expect(body.payment.amount).toBe(22_000);
+    expect(body.appointment.onlineTip).toBe(2_000);
+    (mercadopago.orders.get("ORD1") as Order).status = "processed";
+    expect((await look(body.payment.id)).body.payment.status).toBe("paid");
+    const [deposit] = await deposits();
+    expect(deposit).toMatchObject({ amount: 22_000, onlineTip: 2_000, professionalId: resourceId });
+    const sale = {
+      items: [
+        {
+          kind: "service",
+          appointmentId: body.appointment.id,
+          serviceId: created.id,
+          resourceId,
+          unitPrice: 50_000,
+        },
+      ],
+      payments: [
+        { method: "deposit", amount: 22_000, depositId: deposit.id },
+        { method: "cash", amount: 30_000 },
+      ],
+      tips: [{ resourceId, amount: 2_000 }],
+    };
+    const stripped = await owner.post(`${base}/sales`, {
+      ...sale,
+      tips: [],
+      payments: [sale.payments[0], { method: "cash", amount: 28_000 }],
+    });
+    expect(stripped.body.error.code).toBe("payments_mismatch");
+    const receipt = await owner.post(`${base}/sales`, sale);
+    expect(receipt.status).toBe(201);
+    expect(receipt.body.sale).toMatchObject({ total: 50_000, tipAmount: 2_000 });
+  });
+
   it("checks the account and never shows its token", async () => {
     const { owner, base } = await shop({}, false);
     const { status, body } = await owner.put(`${base}/payments`, { accessToken: TOKEN });

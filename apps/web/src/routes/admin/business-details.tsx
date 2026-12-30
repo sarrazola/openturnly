@@ -61,10 +61,21 @@ import { AutomationsTab } from "./automations.tsx";
 import { BookingFormCard, FormPreview } from "./booking-form.tsx";
 import { publicUrl, useBusinessContext } from "./business.tsx";
 import { UsersSection } from "./business-access.tsx";
+import { BusinessWhatsappTab } from "./business-whatsapp.tsx";
 import { IntegrationsTab } from "./integrations.tsx";
+import { OptionalModules } from "./optional-modules.tsx";
 import { PaymentsTab } from "./payments.tsx";
+import { ServiceFormsTab } from "./service-forms.tsx";
 
-const TABS = ["general", "page", "payments", "integrations", "automations"] as const;
+const TABS = [
+  "general",
+  "page",
+  "forms",
+  "payments",
+  "whatsapp",
+  "integrations",
+  "automations",
+] as const;
 
 export function SettingsPage() {
   const { t } = useTranslation();
@@ -84,7 +95,9 @@ export function SettingsPage() {
           { value: "page", label: t("settings.tabs.page") },
           ...(admin
             ? [
+                { value: "forms" as const, label: t("settings.tabs.forms") },
                 { value: "payments" as const, label: t("settings.tabs.payments") },
+                { value: "whatsapp" as const, label: t("settings.tabs.whatsapp") },
                 { value: "integrations" as const, label: t("settings.tabs.integrations") },
                 { value: "automations" as const, label: t("settings.tabs.automations") },
               ]
@@ -97,7 +110,9 @@ export function SettingsPage() {
           <GeneralTab business={business} admin={admin} owner={user.role === "owner"} />
         )}
         {tab === "page" && <PageTab business={business} />}
+        {tab === "forms" && admin && <ServiceFormsTab business={business} />}
         {tab === "payments" && admin && <PaymentsTab />}
+        {tab === "whatsapp" && admin && <BusinessWhatsappTab />}
         {tab === "integrations" && admin && <IntegrationsTab />}
         {tab === "automations" && admin && <AutomationsTab />}
       </div>
@@ -141,6 +156,7 @@ function GeneralTab({
           onDiscard={form.discard}
         />
       </div>
+      {admin && <OptionalModules />}
       {admin && <UsersSection />}
       {owner && <DeleteCard business={business} />}
     </div>

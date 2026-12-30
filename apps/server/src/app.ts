@@ -12,6 +12,7 @@ import { createCalendarSync } from "./lib/calendar-sync.ts";
 import { clientIp, hasProxyHeaders, networkKey, withClientIp } from "./lib/client-ip.ts";
 import { createEmail } from "./lib/email.ts";
 import type { AppEnv, Deps } from "./lib/http.ts";
+import { createKapso } from "./lib/kapso.ts";
 import { createNotifications } from "./lib/notifications.ts";
 import { withBusinessHead } from "./lib/page-head.ts";
 import { RESET_REQUESTED } from "./lib/password-reset.ts";
@@ -27,11 +28,13 @@ import { deliveryRoutes } from "./routes/deliveries.ts";
 import { invitationRoutes } from "./routes/invitations.ts";
 import { mcpRoutes } from "./routes/mcp.ts";
 import { meRoutes } from "./routes/me.ts";
+import { publicMenuRoutes } from "./routes/menu.ts";
 import { metaRoutes } from "./routes/meta.ts";
 import { mobileRoutes } from "./routes/mobile.ts";
 import { paymentWebhookRoutes } from "./routes/payments.ts";
 import { publicRoutes } from "./routes/public.ts";
 import { businessScopedRoutes } from "./routes/scoped.ts";
+import { publicFormRoutes } from "./routes/service-forms.ts";
 import { setupRoutes } from "./routes/setup.ts";
 import { smsWebhookRoutes } from "./routes/sms.ts";
 import { surveyPublicRoutes } from "./routes/surveys.ts";
@@ -52,7 +55,8 @@ export function createApp({
   meter?: DefaultAccountMeter | null;
 }) {
   const guard = createBookingGuard({ db, secret: config.secret, settings: config.bookingGuard });
-  const whatsapp = createWhatsapp({ db, config });
+  const kapso = createKapso({ db, config });
+  const whatsapp = createWhatsapp({ db, config, kapso });
   const email = createEmail({ db, config });
   const sms = createSms({ db, config });
   const notifications = createNotifications({ db, push });
@@ -70,6 +74,7 @@ export function createApp({
     db,
     config,
     whatsapp,
+    kapso,
     email,
     sms,
     payments,
@@ -83,6 +88,7 @@ export function createApp({
     guard,
     automations,
     whatsapp,
+    kapso,
     email,
     sms,
     payments,
@@ -178,6 +184,8 @@ export function createApp({
   app.route("/api/public/sms", smsWebhookRoutes(deps));
   app.route("/api/public/payments", paymentWebhookRoutes(deps));
   app.route("/api/public/surveys", surveyPublicRoutes(deps));
+  app.route("/api/public/forms", publicFormRoutes(deps));
+  app.route("/api/public/businesses/:slug/menu", publicMenuRoutes(deps));
   app.route("/api/public", publicRoutes(deps));
   app.all("/api/*", (c) => c.json({ error: { code: "not_found" } }, 404));
   // Each business's MCP server for AI agents; its tools call this same app.

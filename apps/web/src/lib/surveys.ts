@@ -4,6 +4,7 @@ import { api } from "./api.ts";
 export type SurveySettings = { enabled: boolean; validHours: number };
 
 export type SurveyResponse = {
+  followUp?: { resolvedAt: string | null; resolution: string | null };
   id: string;
   rating: number;
   comment: string | null;

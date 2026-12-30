@@ -6,15 +6,23 @@ import {
   type BookingForm,
   BUSINESS_ROLES,
   CASH_MOVEMENT_KINDS,
+  COLOMBIAN_PROVIDERS,
   COMMISSION_TYPES,
   DEFAULT_BOOKING_FORM,
   DEFAULT_EVENT_DETAILS,
   type EventDetails,
+  FORM_TIMINGS,
+  type FormAnswers,
+  type FormDefinition,
   GENDERS,
   GIFT_CARD_KINDS,
+  MEMBERSHIP_GRANT_KINDS,
+  MEMBERSHIP_REDEMPTION_STATUSES,
   MONEY_METHODS,
   PAGE_THEMES,
   PAYMENT_METHODS,
+  PAYMENT_PROVIDERS,
+  PAYMENT_RESOLUTIONS,
   PRODUCT_ATTRIBUTE_KINDS,
   PRODUCT_UNITS,
   SALE_ITEM_KINDS,
@@ -23,7 +31,10 @@ import {
   SERVICE_MODES,
   SERVICE_PAYMENT_MODES,
   STOCK_MOVEMENT_KINDS,
+  WHATSAPP_PROVIDER_OVERRIDES,
+  WHATSAPP_PROVIDERS,
 } from "@openturnly/core";
+import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   bigint,
@@ -197,6 +208,10 @@ export const businesses = pgTable("businesses", {
   sample: boolean("sample").notNull().default(false),
   /** A flow's survey link asks customers to rate their appointment (see lib/surveys.ts). */
   surveyEnabled: boolean("survey_enabled").notNull().default(false),
+  waitingListEnabled: boolean("waiting_list_enabled").notNull().default(false),
+  menuEnabled: boolean("menu_enabled").notNull().default(false),
+  membershipsEnabled: boolean("memberships_enabled").notNull().default(false),
+  onlineTipsEnabled: boolean("online_tips_enabled").notNull().default(false),
   /** How long a survey link stays open, counted from when it goes out. */
   surveyValidHours: integer("survey_valid_hours").notNull().default(48),
   createdAt: createdAt(),
@@ -299,6 +314,9 @@ export const locations = pgTable(
     phone: text("phone"),
     /** Inactive locations take no bookings and are hidden from the booking page. */
     active: boolean("active").notNull().default(true),
+    /** Both opt-ins are independent. The threshold never controls a public link. */
+    googleReviewUrl: text("google_review_url"),
+    surveyAlertAt: integer("survey_alert_at"),
     position: integer("position").notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -582,6 +600,40 @@ export const customers = pgTable(
   ],
 );
 
+/** Requests for a free time and walk-ins share the same front desk list. */
+export const waitingEntries = pgTable(
+  "waiting_entries",
+  {
+    id: id(),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    locationId: text("location_id")
+      .notNull()
+      .references(() => locations.id, { onDelete: "cascade" }),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    serviceId: text("service_id")
+      .notNull()
+      .references(() => services.id, { onDelete: "cascade" }),
+    date: date("date", { mode: "string" }).notNull(),
+    earliest: text("earliest").notNull(),
+    latest: text("latest").notNull(),
+    walkIn: boolean("walk_in").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("waiting_entries_unique").on(
+      table.businessId,
+      table.date,
+      table.customerId,
+      table.serviceId,
+      table.locationId,
+    ),
+  ],
+);
+
 /**
  * "no_show": it was confirmed and the customer didn't come; it frees the time it had.
  * "pending_payment": booked online and held while the customer pays (see lib/payments.ts).
@@ -625,6 +677,8 @@ export const appointments = pgTable(
     priceAmount: bigint("price_amount", { mode: "number" }),
     /** Taken off the price by a discount code at booking (`giftCardId`). */
     discountAmount: bigint("discount_amount", { mode: "number" }).notNull().default(0),
+    /** Included in the online deposit, separate from the service price and any discount. */
+    onlineTip: bigint("online_tip", { mode: "number" }).notNull().default(0),
     giftCardId: text("gift_card_id").references((): AnyPgColumn => giftCards.id, {
       onDelete: "set null",
     }),
@@ -729,6 +783,9 @@ export const saleItems = pgTable(
     }),
     serviceId: text("service_id").references(() => services.id, { onDelete: "set null" }),
     /** For a gift card sold: the card. */
+    membershipId: text("membership_id").references((): AnyPgColumn => memberships.id, {
+      onDelete: "set null",
+    }),
     giftCardId: text("gift_card_id").references((): AnyPgColumn => giftCards.id, {
       onDelete: "set null",
     }),
@@ -786,6 +843,9 @@ export const salePayments = pgTable(
       onDelete: "set null",
     }),
     /** For "gift_card": the card whose balance paid. */
+    membershipId: text("membership_id").references((): AnyPgColumn => memberships.id, {
+      onDelete: "set null",
+    }),
     giftCardId: text("gift_card_id").references((): AnyPgColumn => giftCards.id, {
       onDelete: "set null",
     }),
@@ -856,6 +916,148 @@ export const products = pgTable(
     updatedAt: updatedAt(),
   },
   (table) => [index("products_business_id_idx").on(table.businessId)],
+);
+
+/** No settings row means the menu and table bookings are both off. */
+export const menuSettings = pgTable("menu_settings", {
+  businessId: text("business_id")
+    .primaryKey()
+    .references(() => businesses.id, { onDelete: "cascade" }),
+  published: boolean("published").notNull().default(false),
+  reservations: boolean("reservations").notNull().default(false),
+  durationMin: integer("duration_min").notNull().default(90),
+});
+
+export const menuItems = pgTable(
+  "menu_items",
+  {
+    id: id(),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    section: text("section").notNull(),
+    productId: text("product_id").references(() => products.id, { onDelete: "cascade" }),
+    serviceId: text("service_id").references(() => services.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description").notNull(),
+    photo: text("photo").notNull(),
+    priceAmount: bigint("price_amount", { mode: "number" }),
+    available: boolean("available").notNull(),
+    position: integer("position").notNull(),
+  },
+  (t) => [index("menu_items_business_idx").on(t.businessId, t.position)],
+);
+
+/** A separate inventory keeps tables out of the professional assignment pool. */
+export const restaurantTables = pgTable(
+  "restaurant_tables",
+  {
+    id: id(),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    locationId: text("location_id")
+      .notNull()
+      .references(() => locations.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    capacity: integer("capacity").notNull(),
+    kind: text("kind", { enum: ["table", "room", "booth", "equipment"] })
+      .notNull()
+      .default("table"),
+    active: boolean("active").notNull().default(true),
+  },
+  (t) => [uniqueIndex("restaurant_table_name_idx").on(t.locationId, t.name)],
+);
+
+export const restaurantBookings = pgTable(
+  "restaurant_bookings",
+  {
+    id: id(),
+    tableId: text("table_id")
+      .notNull()
+      .references(() => restaurantTables.id, { onDelete: "cascade" }),
+    party: integer("party").notNull(),
+    name: text("name").notNull(),
+    phone: text("phone").notNull(),
+    startsAt: instant("starts_at").notNull(),
+    endsAt: instant("ends_at").notNull(),
+    cancelledAt: instant("cancelled_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("restaurant_booking_start_idx").on(t.tableId, t.startsAt)],
+);
+
+/** Service forms are opt-in: no row means off. */
+export const formSettings = pgTable("form_settings", {
+  businessId: text("business_id")
+    .primaryKey()
+    .references(() => businesses.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").notNull().default(false),
+});
+
+/** A reusable form a business attaches to services (see lib/service-forms.ts). */
+export const formTemplates = pgTable(
+  "form_templates",
+  {
+    id: id(),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    timing: text("timing", { enum: FORM_TIMINGS }).notNull(),
+    definition: jsonb("definition").$type<FormDefinition>().notNull(),
+    /** Goes up with every change to the fields or the terms. */
+    version: integer("version").notNull().default(1),
+    /** Goes up only when the text of the terms changes. */
+    consentVersion: integer("consent_version").notNull().default(1),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [index("form_templates_business_idx").on(table.businessId)],
+);
+
+/** Which form each service asks for: one at most. */
+export const formTemplateServices = pgTable(
+  "form_template_services",
+  {
+    serviceId: text("service_id")
+      .primaryKey()
+      .references(() => services.id, { onDelete: "cascade" }),
+    templateId: text("template_id")
+      .notNull()
+      .references(() => formTemplates.id, { onDelete: "cascade" }),
+  },
+  (table) => [index("form_template_services_template_idx").on(table.templateId)],
+);
+
+/**
+ * An appointment's form: a copy of the template as it was, so editing or deleting it never
+ * changes what a customer answered or accepted. Waiting while `submittedAt` is null.
+ */
+export const formSubmissions = pgTable(
+  "form_submissions",
+  {
+    id: id(),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    appointmentId: text("appointment_id")
+      .notNull()
+      .references(() => appointments.id, { onDelete: "cascade" }),
+    templateId: text("template_id").references(() => formTemplates.id, { onDelete: "set null" }),
+    templateName: text("template_name").notNull(),
+    version: integer("version").notNull(),
+    consentVersion: integer("consent_version").notNull(),
+    definition: jsonb("definition").$type<FormDefinition>().notNull(),
+    answers: jsonb("answers").$type<FormAnswers>(),
+    consentAcceptedAt: instant("consent_accepted_at"),
+    submittedAt: instant("submitted_at"),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("form_submissions_appointment_idx").on(table.appointmentId),
+    index("form_submissions_business_idx").on(table.businessId, table.createdAt),
+  ],
 );
 
 /** Units of each product at each location, kept in step with the movements. */
@@ -941,6 +1143,103 @@ export const giftCards = pgTable(
     updatedAt: updatedAt(),
   },
   (table) => [uniqueIndex("gift_cards_business_code_idx").on(table.businessId, table.code)],
+);
+
+/**
+ * Service session packs ("membresías / bonos") sold to a customer with validity dates.
+ * Granted and redeemed sessions come from `membership_grants` and `membership_redemptions`,
+ * so voiding a sale or redemption updates the balance coherently.
+ */
+export const memberships = pgTable(
+  "memberships",
+  {
+    id: id(),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    serviceId: text("service_id").references(() => services.id, { onDelete: "set null" }),
+    /** Copied at creation so history stays readable if the service is renamed or removed. */
+    serviceName: text("service_name").notNull(),
+    name: text("name").notNull(),
+    /** Base package size in sessions (used as default when renewing manually). */
+    sessionsTotal: integer("sessions_total").notNull(),
+    /** Reference price in minor currency units (used as default when renewing manually). */
+    priceAmount: bigint("price_amount", { mode: "number" }).notNull(),
+    validFrom: date("valid_from", { mode: "string" }),
+    validUntil: date("valid_until", { mode: "string" }),
+    note: text("note"),
+    active: boolean("active").notNull().default(true),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    index("memberships_business_idx").on(table.businessId),
+    index("memberships_business_customer_idx").on(table.businessId, table.customerId),
+  ],
+);
+
+/** Each initial sale or manual renewal that adds sessions to a membership. */
+export const membershipGrants = pgTable(
+  "membership_grants",
+  {
+    id: id(),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    membershipId: text("membership_id")
+      .notNull()
+      .references(() => memberships.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: MEMBERSHIP_GRANT_KINDS }).notNull(),
+    sessions: integer("sessions").notNull(),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    validUntil: date("valid_until", { mode: "string" }),
+    saleId: text("sale_id").references(() => sales.id, { onDelete: "set null" }),
+    note: text("note"),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("membership_grants_membership_idx").on(table.membershipId),
+    index("membership_grants_sale_idx").on(table.saleId),
+  ],
+);
+
+/** Each session redeemed from a membership, either at checkout or directly against a visit. */
+export const membershipRedemptions = pgTable(
+  "membership_redemptions",
+  {
+    id: id(),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    membershipId: text("membership_id")
+      .notNull()
+      .references(() => memberships.id, { onDelete: "cascade" }),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    appointmentId: text("appointment_id").references(() => appointments.id, {
+      onDelete: "set null",
+    }),
+    saleId: text("sale_id").references(() => sales.id, { onDelete: "set null" }),
+    sessions: integer("sessions").notNull().default(1),
+    status: text("status", { enum: MEMBERSHIP_REDEMPTION_STATUSES }).notNull().default("active"),
+    note: text("note"),
+    redeemedBy: text("redeemed_by").references(() => users.id, { onDelete: "set null" }),
+    voidedAt: instant("voided_at"),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("membership_redemptions_membership_idx").on(table.membershipId),
+    index("membership_redemptions_sale_idx").on(table.saleId),
+    uniqueIndex("membership_redemptions_appointment_active_idx")
+      .on(table.appointmentId)
+      .where(sql`${table.appointmentId} is not null and ${table.status} = 'active'`),
+  ],
 );
 
 /**
@@ -1089,6 +1388,93 @@ export const whatsappConnections = pgTable("whatsapp_connections", {
   updatedAt: updatedAt(),
 });
 
+/** Installation-level default WhatsApp provider; Meta remains primary and default. */
+export const whatsappInstallSettings = pgTable("whatsapp_install_settings", {
+  id: id(),
+  defaultProvider: text("default_provider", { enum: WHATSAPP_PROVIDERS }).notNull().default("meta"),
+  updatedAt: updatedAt(),
+});
+
+/** Per-business WhatsApp provider override: inherit installation default, Meta, or Kapso. */
+export const whatsappBusinessSettings = pgTable("whatsapp_business_settings", {
+  businessId: text("business_id")
+    .primaryKey()
+    .references(() => businesses.id, { onDelete: "cascade" }),
+  provider: text("provider", { enum: WHATSAPP_PROVIDER_OVERRIDES }).notNull().default("inherit"),
+  updatedAt: updatedAt(),
+});
+
+/**
+ * Optional Kapso WhatsApp connection, either for the whole installation (`businessId` null)
+ * or isolated to one business (`businessId` set). Credentials stay encrypted apart from Meta.
+ */
+export const whatsappKapsoConnections = pgTable(
+  "whatsapp_kapso_connections",
+  {
+    id: id(),
+    businessId: text("business_id").references(() => businesses.id, { onDelete: "cascade" }),
+    kapsoCustomerId: text("kapso_customer_id"),
+    setupLinkId: text("setup_link_id"),
+    setupLinkUrl: text("setup_link_url"),
+    phoneNumberId: text("phone_number_id").notNull().default(""),
+    wabaId: text("waba_id"),
+    encryptedApiKey: text("encrypted_api_key"),
+    encryptedWebhookSecret: text("encrypted_webhook_secret"),
+    status: text("status", { enum: WHATSAPP_STATUSES }).notNull().default("disconnected"),
+    phoneNumber: text("phone_number"),
+    displayName: text("display_name"),
+    qualityRating: text("quality_rating"),
+    lastError: text("last_error"),
+    lastConnectedAt: instant("last_connected_at"),
+    webhookRegisteredAt: instant("webhook_registered_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [uniqueIndex("whatsapp_kapso_connections_business_idx").on(table.businessId)],
+);
+
+export const ATTENDANCE_CONFIRMATION_STATUSES = ["pending", "confirmed", "declined"] as const;
+export type AttendanceConfirmationStatus = (typeof ATTENDANCE_CONFIRMATION_STATUSES)[number];
+
+/**
+ * Interactive WhatsApp attendance confirmations correlated to a specific appointment without
+ * mutating or cancelling the appointment destructively.
+ */
+export const appointmentConfirmations = pgTable(
+  "appointment_confirmations",
+  {
+    id: id(),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    appointmentId: text("appointment_id")
+      .notNull()
+      .references(() => appointments.id, { onDelete: "cascade" }),
+    deliveryId: text("delivery_id").references(() => automationDeliveries.id, {
+      onDelete: "set null",
+    }),
+    provider: text("provider", { enum: WHATSAPP_PROVIDERS }).notNull(),
+    phoneNumberId: text("phone_number_id").notNull(),
+    customerPhone: text("customer_phone").notNull(),
+    outboundMessageId: text("outbound_message_id"),
+    token: text("token").notNull(),
+    status: text("status", { enum: ATTENDANCE_CONFIRMATION_STATUSES }).notNull().default("pending"),
+    responseButtonId: text("response_button_id"),
+    responseTitle: text("response_title"),
+    inboundMessageId: text("inbound_message_id"),
+    respondedAt: instant("responded_at"),
+    expiresAt: instant("expires_at").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    uniqueIndex("appointment_confirmations_token_idx").on(table.token),
+    index("appointment_confirmations_appointment_idx").on(table.businessId, table.appointmentId),
+    index("appointment_confirmations_outbound_idx").on(table.outboundMessageId),
+    index("appointment_confirmations_phone_idx").on(table.phoneNumberId, table.status),
+  ],
+);
+
 /**
  * A business's own Mercado Pago account: what customers pay online goes straight to it. The
  * access token is encrypted (see lib/secrets.ts) and never leaves the server. There's one
@@ -1115,6 +1501,40 @@ export const paymentConnections = pgTable(
   (table) => [uniqueIndex("payment_connections_business_idx").on(table.businessId)],
 );
 
+/**
+ * A business's own Wompi or Factus Pay account, apart from Mercado Pago's. The credentials
+ * are encrypted (see lib/secrets.ts) and never leave the server. Each payment keeps the
+ * account it was made with, so replacing or disconnecting one leaves its row here, without
+ * being offered, until its last payments don't need to be looked up any more.
+ */
+export const paymentAccounts = pgTable(
+  "payment_accounts",
+  {
+    id: id(),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    provider: text("provider", { enum: COLOMBIAN_PROVIDERS }).notNull(),
+    /** JSON with the provider's keys; null once a disconnected account isn't needed. */
+    encryptedCredentials: text("encrypted_credentials"),
+    /** What tells the account apart, safe to show: Wompi's public key, Factus Pay's email. */
+    accountId: text("account_id").notNull(),
+    accountName: text("account_name"),
+    /** The provider's sandbox: no real money moves. */
+    testMode: boolean("test_mode").notNull(),
+    /** Whether customers can choose it. Off until the business turns it on. */
+    enabled: boolean("enabled").notNull().default(false),
+    disconnectedAt: instant("disconnected_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    uniqueIndex("payment_accounts_business_provider_idx")
+      .on(table.businessId, table.provider)
+      .where(sql`${table.disconnectedAt} is null`),
+  ],
+);
+
 export const ONLINE_PAYMENT_STATUSES = [
   "pending",
   "paid",
@@ -1125,7 +1545,13 @@ export const ONLINE_PAYMENT_STATUSES = [
   /** Money that arrived too late to keep the time, on its way back to the customer. */
   "refunding",
   "refunded",
+  /** Money the provider can't send back by itself: the business has to decide about it. */
+  "unresolved",
+  /** The business said what it did with that money (`resolution`). */
+  "resolved",
 ] as const;
+/** Why the money of an "unresolved" payment didn't confirm its appointment. */
+export const UNRESOLVED_REASONS = ["late", "mismatch"] as const;
 export type OnlinePaymentStatus = (typeof ONLINE_PAYMENT_STATUSES)[number];
 
 /**
@@ -1142,21 +1568,41 @@ export const onlinePayments = pgTable(
     appointmentId: text("appointment_id").references(() => appointments.id, {
       onDelete: "set null",
     }),
-    /** Mercado Pago's order; null until it's created, right after the time is held. */
+    provider: text("provider", { enum: PAYMENT_PROVIDERS }).notNull().default("mercadopago"),
+    /** The Wompi or Factus Pay account it's charged with; null for Mercado Pago. */
+    accountId: text("account_id").references(() => paymentAccounts.id, { onDelete: "set null" }),
+    /**
+     * Mercado Pago's order, or the reference sent to the others; null until it's created,
+     * right after the time is held.
+     */
     orderId: text("order_id"),
+    /** Wompi's transaction, once one with this reference is known. */
+    transactionId: text("transaction_id"),
+    /** The last try was turned down. The time is still held until `expiresAt`. */
+    declined: boolean("declined").notNull().default(false),
     checkoutUrl: text("checkout_url"),
+    /** What came in, when it isn't `amount`. */
+    receivedAmount: bigint("received_amount", { mode: "number" }),
+    /** Factus Pay: the QR (a PNG data URI) and the Bre-B key, both good for one payment. */
+    qrImage: text("qr_image"),
+    brebKey: text("breb_key"),
     amount: bigint("amount", { mode: "number" }).notNull(),
     currency: text("currency").notNull(),
     status: text("status", { enum: ONLINE_PAYMENT_STATUSES }).notNull().default("pending"),
     depositId: text("deposit_id").references(() => deposits.id, { onDelete: "set null" }),
     /** When the time stops being held if nothing was paid. */
     expiresAt: instant("expires_at").notNull(),
-    /** Last time Mercado Pago was asked about it. */
+    /** Last time the provider was asked about it. */
     checkedAt: instant("checked_at"),
     /** When it stopped waiting unpaid. The order is still watched for a while after. */
     closedAt: instant("closed_at"),
     paidAt: instant("paid_at"),
     refundedAt: instant("refunded_at"),
+    unresolvedReason: text("unresolved_reason", { enum: UNRESOLVED_REASONS }),
+    resolution: text("resolution", { enum: PAYMENT_RESOLUTIONS }),
+    resolutionNote: text("resolution_note"),
+    resolvedAt: instant("resolved_at"),
+    resolvedBy: text("resolved_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -1164,6 +1610,7 @@ export const onlinePayments = pgTable(
     uniqueIndex("online_payments_order_idx").on(table.orderId),
     index("online_payments_status_idx").on(table.status, table.expiresAt),
     index("online_payments_appointment_idx").on(table.appointmentId),
+    index("online_payments_account_idx").on(table.accountId),
   ],
 );
 
@@ -1355,6 +1802,9 @@ export const surveys = pgTable(
     rating: integer("rating"),
     comment: text("comment"),
     answeredAt: instant("answered_at"),
+    needsFollowUp: boolean("needs_follow_up").notNull().default(false),
+    resolvedAt: instant("resolved_at"),
+    resolution: text("resolution"),
     createdAt: createdAt(),
   },
   (table) => [
@@ -1510,12 +1960,22 @@ export type ApiKey = typeof apiKeys.$inferSelect;
 export type Sale = typeof sales.$inferSelect;
 export type Deposit = typeof deposits.$inferSelect;
 export type PaymentConnection = typeof paymentConnections.$inferSelect;
+export type PaymentAccount = typeof paymentAccounts.$inferSelect;
 export type OnlinePayment = typeof onlinePayments.$inferSelect;
 export type GiftCard = typeof giftCards.$inferSelect;
+export type Membership = typeof memberships.$inferSelect;
+export type MembershipGrant = typeof membershipGrants.$inferSelect;
+export type MembershipRedemption = typeof membershipRedemptions.$inferSelect;
 export type Product = typeof products.$inferSelect;
+export type FormTemplate = typeof formTemplates.$inferSelect;
+export type FormSubmission = typeof formSubmissions.$inferSelect;
 export type Automation = typeof automations.$inferSelect;
 export type AutomationDelivery = typeof automationDeliveries.$inferSelect;
 export type WhatsappConnection = typeof whatsappConnections.$inferSelect;
+export type WhatsappInstallSetting = typeof whatsappInstallSettings.$inferSelect;
+export type WhatsappBusinessSetting = typeof whatsappBusinessSettings.$inferSelect;
+export type WhatsappKapsoConnection = typeof whatsappKapsoConnections.$inferSelect;
+export type AppointmentConfirmation = typeof appointmentConfirmations.$inferSelect;
 export type EmailConnection = typeof emailConnections.$inferSelect;
 export type SmsConnection = typeof smsConnections.$inferSelect;
 export type Device = typeof devices.$inferSelect;

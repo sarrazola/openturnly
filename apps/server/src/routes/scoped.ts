@@ -14,16 +14,20 @@ import { giftCardRoutes } from "./gift-cards.ts";
 import { hoursRoutes } from "./hours.ts";
 import { imageRoutes } from "./images.ts";
 import { locationRoutes } from "./locations.ts";
+import { membershipRoutes } from "./memberships.ts";
+import { menuRoutes } from "./menu.ts";
 import { paymentRoutes } from "./payments.ts";
 import { productAttributeRoutes } from "./product-attributes.ts";
 import { productRoutes } from "./products.ts";
 import { professionalRoutes } from "./professionals.ts";
 import { reportRoutes } from "./reports.ts";
 import { saleRoutes } from "./sales.ts";
+import { serviceFormRoutes } from "./service-forms.ts";
 import { serviceRoutes } from "./services.ts";
 import { stockRoutes } from "./stock.ts";
 import { surveyRoutes } from "./surveys.ts";
 import { timeBlockRoutes } from "./time-blocks.ts";
+import { waitingListRoutes } from "./waiting-list.ts";
 
 /**
  * What a professional may call: their own agenda (the appointment routes narrow it to
@@ -78,9 +82,11 @@ export function businessScopedRoutes(deps: Deps) {
     })
     .route("/locations", locationRoutes(deps))
     .route("/services", serviceRoutes(deps))
+    .route("/service-forms", serviceFormRoutes(deps))
     .route("/booking-links", bookingLinkRoutes(deps))
     .route("/professionals", professionalRoutes(deps))
     .route("/appointments", appointmentRoutes(deps))
+    .route("/waiting-list", waitingListRoutes(deps))
     .route("/time-blocks", timeBlockRoutes(deps))
     .route("/customers", customerRoutes(deps))
     .route("/sales", saleRoutes(deps))
@@ -88,8 +94,10 @@ export function businessScopedRoutes(deps: Deps) {
     .route("/reports", reportRoutes(deps))
     .route("/surveys", surveyRoutes(deps))
     .route("/deposits", depositRoutes(deps))
+    .route("/menu", menuRoutes(deps))
     .route("/payments", paymentRoutes(deps))
     .route("/gift-cards", giftCardRoutes(deps))
+    .route("/memberships", membershipRoutes(deps))
     .route("/products", productRoutes(deps))
     .route("/product-attributes", productAttributeRoutes(deps))
     .route("/stock-movements", stockRoutes(deps))

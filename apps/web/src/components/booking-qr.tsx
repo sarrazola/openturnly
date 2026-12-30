@@ -357,6 +357,7 @@ function PosterModal({
  * logo in the middle and the name below. "Customize" changes those before downloading.
  */
 export function BookingQr({
+  posterHeading,
   url,
   color,
   logoUrl,
@@ -369,6 +370,7 @@ export function BookingQr({
   logoUrl: string | null;
   name: string;
   locale: string;
+  posterHeading?: string;
   fileName: string;
 }) {
   const { t, i18n } = useTranslation();
@@ -377,7 +379,7 @@ export function BookingQr({
   const [ready, setReady] = useState(false);
   const [customizing, setCustomizing] = useState(false);
   // The poster speaks to the business's customers, in the booking page's language.
-  const heading = i18n.getFixedT(locale)("settings.qrHeadingDefault");
+  const heading = posterHeading ?? i18n.getFixedT(locale)("settings.qrHeadingDefault");
 
   useEffect(() => {
     // Drawn once the logo is ready, so the code doesn't show up first without it.
@@ -405,7 +407,7 @@ export function BookingQr({
       done: Boolean(logoUrl),
       text: logoUrl ? t("settings.qrFeatures.logo") : t("settings.qrFeatures.noLogo"),
     },
-    { done: true, text: t("settings.qrFeatures.texts") },
+    { done: true, text: t("settings.qrFeatures.texts", { heading }) },
     { done: true, text: t("settings.qrFeatures.print") },
   ];
 

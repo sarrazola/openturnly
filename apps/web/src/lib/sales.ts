@@ -49,6 +49,7 @@ export function useSaleMutations(businessId: string) {
     queryClient.invalidateQueries({ queryKey: sales });
     queryClient.invalidateQueries({ queryKey: deposits });
     queryClient.invalidateQueries({ queryKey: appointments });
+    queryClient.invalidateQueries({ queryKey: ["businesses", businessId, "memberships"] });
   };
   return {
     create: useMutation({
@@ -93,6 +94,7 @@ export function useDepositMutations(businessId: string) {
   const onSuccess = () => {
     queryClient.invalidateQueries({ queryKey: deposits });
     queryClient.invalidateQueries({ queryKey: appointments });
+    queryClient.invalidateQueries({ queryKey: ["businesses", businessId, "memberships"] });
   };
   return {
     create: useMutation({

@@ -3,17 +3,22 @@ import {
   appointmentEvent,
   type BookingDetails,
   bookingDetailsSchema,
+  bookingTip,
   formatPhone,
   formatPrice,
   GENDERS,
   googleCalendarUrl,
   instantToZoned,
   outlookCalendarUrl,
+  type PaymentProvider,
   parseTime,
   paymentDueNow,
+  professionalCatalog,
+  providerTakes,
   todayIn,
   zonedTimeToInstant,
 } from "@openturnly/core";
+import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import {
   ArrowRight,
@@ -23,6 +28,7 @@ import {
   ChevronLeft,
   Clock,
   CreditCard,
+  Download,
   Globe,
   LoaderCircle,
   MapPin,
@@ -43,7 +49,18 @@ import { Combobox } from "../components/combobox.tsx";
 import { MonthCalendar } from "../components/month-calendar.tsx";
 import { PhoneInput } from "../components/phone-input.tsx";
 import { QuestionField } from "../components/question-field.tsx";
-import { Alert, Button, buttonClass, Field, Input, Select, Spinner } from "../components/ui.tsx";
+import { EMPTY_FORM_VALUE, type FormValue, ServiceForm } from "../components/service-form.tsx";
+import {
+  Alert,
+  Badge,
+  Button,
+  buttonClass,
+  CopyField,
+  Field,
+  Input,
+  Select,
+  Spinner,
+} from "../components/ui.tsx";
 import {
   ApiError,
   type BookedAppointment,
@@ -66,7 +83,7 @@ import { browserTimeZone, useTimeZoneOptions, zoneCity } from "../lib/locale.ts"
 import { useBookingProof } from "../lib/proof.ts";
 import { useTabBrand } from "../lib/tab-brand.ts";
 
-type Step = "location" | "service" | "datetime" | "details" | "confirm";
+type Step = "location" | "service" | "datetime" | "details" | "form" | "confirm";
 type T = TFunction;
 
 /**
@@ -162,6 +179,14 @@ export function PublicBookingPage() {
         {underway && <BookingBar business={business} />}
         <div className={underway ? "max-sm:hidden" : undefined}>
           <BookingHeader business={business} />
+          {catalog.data.menuPublished && !underway && (
+            <a
+              href={`/${business.slug}/menu/view`}
+              className="block border-b border-zinc-100 px-5 py-3 text-center text-sm font-medium text-brand-700 underline underline-offset-4"
+            >
+              {t("restaurant.qr")}
+            </a>
+          )}
           <LinkIntro catalog={catalog.data} />
         </div>
         <BookingWizard
@@ -277,6 +302,12 @@ function writeSavedCustomer(slug: string, customer: BookingDetails["customer"] |
   }
 }
 
+function withoutProfessional(params: URLSearchParams) {
+  const next = new URLSearchParams(params);
+  next.delete("professional");
+  return `?${next}`;
+}
+
 function BookingWizard({
   slug,
   catalog,
@@ -291,7 +322,11 @@ function BookingWizard({
   /** Told whether the customer is past the first step. */
   onUnderway?: (underway: boolean) => void;
 }) {
-  const { business, professionals, locations } = catalog;
+  const { business, professionals } = catalog;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const direct = professionalCatalog(catalog, searchParams.get("professional"));
+  const locations = direct?.locations ?? catalog.locations;
+  const offered = direct?.services ?? catalog.services;
   // With several locations the customer starts by choosing where. A link to one location
   // (?local=<id>) starts on its services. The time comes before the person: customers see
   // who is free when, instead of picking someone first and finding them fully booked.
@@ -303,7 +338,6 @@ function BookingWizard({
     "details",
     "confirm",
   ];
-  const [searchParams, setSearchParams] = useSearchParams();
   const linked = locations.find((place) => place.id === searchParams.get("local"));
 
   const [stepIndex, setStepIndex] = useState(severalLocations && linked ? 1 : 0);
@@ -313,9 +347,13 @@ function BookingWizard({
   const location = locations.find((place) => place.id === locationId);
   // What the chosen location offers.
   const services = location
-    ? catalog.services.filter((service) => location.serviceIds.includes(service.id))
-    : catalog.services;
+    ? offered.filter((service) => location.serviceIds.includes(service.id))
+    : offered;
   const [serviceId, setServiceId] = useState<string | null>(null);
+  // A service with its own form gets one more step, before confirming.
+  const serviceForm = serviceId ? catalog.serviceForms?.[serviceId] : undefined;
+  if (serviceForm) steps.splice(steps.indexOf("confirm"), 0, "form");
+  const [formValue, setFormValue] = useState<FormValue>(EMPTY_FORM_VALUE);
   // Someone the customer wants to see (narrows the times), or null for anyone.
   const [preferredId, setPreferredId] = useState<string | null>(null);
   // Who they picked among those free at the chosen time, or null for "no preference".
@@ -341,6 +379,9 @@ function BookingWizard({
   const [gift, setGift] = useState<{ code: string; discountAmount: number } | null>(null);
   // Where paying online is optional: whether they chose to pay now.
   const [payNow, setPayNow] = useState(true);
+  const [tipPercent, setTipPercent] = useState<0 | 5 | 10>(0);
+  // Who they chose to pay with; null until they do, which means the first one offered.
+  const [provider, setProvider] = useState<PaymentProvider | null>(null);
   // The page is on its way to the payment form: the button keeps spinning until it's gone.
   const [leaving, setLeaving] = useState(false);
   // Inside another website the payment form opens in a new tab; this page waits for it.
@@ -349,6 +390,7 @@ function BookingWizard({
   // The anti-bot puzzle is solved in the background from the moment a time is being chosen.
   const takeProof = useBookingProof(slug, stepIndex >= steps.indexOf("datetime"));
   const book = useBook(slug, takeProof);
+  const queryClient = useQueryClient();
   // Usually instant; while a business is flooded with bookings the puzzle takes longer.
   const [slowCheck, setSlowCheck] = useState(false);
   useEffect(() => {
@@ -378,9 +420,11 @@ function BookingWizard({
   const chooseService = (id: string) => {
     if (id !== serviceId) {
       setGift(null);
+      setTipPercent(0);
       clearTime();
-      setPreferredId(null);
+      setPreferredId(direct?.person.id ?? null);
       setStaffId(null);
+      setFormValue(EMPTY_FORM_VALUE);
     }
     setServiceId(id);
   };
@@ -431,13 +475,32 @@ function BookingWizard({
         ? t("services.priceOnRequest")
         : formatPrice(amount, business.currency);
   const toPay = (service?.priceAmount ?? 0) - (gift?.discountAmount ?? 0);
-  const dueNow = service ? paymentDueNow(service, toPay, payNow) : 0;
+  // Who can charge what this service asks for: not everyone takes every amount.
+  const askable = service ? paymentDueNow(service, toPay, true) : 0;
+  const methodsFor = (amount: number) =>
+    catalog.paymentMethods.filter((method) =>
+      providerTakes(method.provider, amount, business.currency),
+    );
+  const optional = service?.paymentMode === "optional";
+  const canPayOnline = methodsFor(askable).length > 0;
+  const paysNow = payNow && canPayOnline;
+  const dueForService = service ? paymentDueNow(service, toPay, paysNow) : 0;
+  const offerTip =
+    business.onlineTipsEnabled && team.length > 0 && canPayOnline && dueForService >= 20;
+  const tip = offerTip ? bookingTip(dueForService, tipPercent) : 0;
+  const dueNow = dueForService + tip;
+  const payMethods = methodsFor(dueNow);
+  const payMethod = payMethods.find((method) => method.provider === provider) ?? payMethods[0];
+  const cannotPay = dueNow > 0 && !payMethod;
 
   const startOver = () => {
     setBooked(null);
+    setTipPercent(0);
+    setProvider(null);
+    setPayNow(true);
     setWaitingFor(null);
     const kept = new URLSearchParams();
-    for (const name of ["embed", "local"]) {
+    for (const name of ["embed", "local", "professional"]) {
       const value = searchParams.get(name);
       if (value !== null) kept.set(name, value);
     }
@@ -462,14 +525,25 @@ function BookingWizard({
         customer: details.customer,
         answers: Object.fromEntries(details.answers.map((answer) => [answer.id, answer.value])),
         ...(gift ? { giftCode: gift.code } : {}),
-        ...(service.paymentMode === "optional" ? { payNow } : {}),
+        ...(optional ? { payNow: paysNow } : {}),
+        ...(tip ? { tipPercent } : {}),
+        ...(dueNow > 0 && payMethods.length > 1 && payMethod
+          ? { paymentProvider: payMethod.provider }
+          : {}),
+        ...(serviceForm ? { serviceForm: { version: serviceForm.version, ...formValue } } : {}),
         website,
       },
       {
         onSuccess: ({ appointment, payment }) => {
           writeSavedCustomer(slug, details.customer);
-          if (!payment?.checkoutUrl) {
+          if (!payment) {
             setBooked(appointment);
+          } else if (!payment.checkoutUrl) {
+            // Paid from this page. In the address, so reloading doesn't lose the QR.
+            const waiting = new URLSearchParams(searchParams);
+            waiting.set("payment", payment.id);
+            setSearchParams(waiting, { replace: true });
+            window.scrollTo({ top: 0 });
           } else if (searchParams.has("embed") && window.parent !== window) {
             window.open(payment.checkoutUrl, "_blank");
             setWaitingFor(payment.id);
@@ -487,6 +561,12 @@ function BookingWizard({
             setTime(null);
             setStaffId(null);
             goTo(steps.indexOf("datetime"));
+          }
+          // The business changed its form meanwhile: fill in the new one.
+          if (code === "form_changed" || code === "service_form_required") {
+            setFormValue(EMPTY_FORM_VALUE);
+            void queryClient.invalidateQueries({ queryKey: ["public", slug] });
+            goTo(steps.indexOf("details"));
           }
           if (code === "already_booked" && error instanceof ApiError) {
             // The same person already has an appointment at that time: say which one.
@@ -580,6 +660,7 @@ function BookingWizard({
     service: t("booking.steps.service"),
     datetime: t("booking.steps.datetime"),
     details: t("booking.steps.details"),
+    form: t("serviceForms.public.step"),
     confirm: t("booking.steps.confirm"),
   };
   const titles: Record<Step, string> = {
@@ -587,6 +668,7 @@ function BookingWizard({
     service: t("booking.titles.service"),
     datetime: t("booking.titles.datetime"),
     details: t("booking.titles.details"),
+    form: t("serviceForms.public.title"),
     confirm: t("booking.titles.confirm"),
   };
 
@@ -664,6 +746,17 @@ function BookingWizard({
           </div>
         )}
 
+        {direct && (step === "location" || step === "service") && (
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-brand-50 px-4 py-3 text-sm">
+            <span className="font-medium text-zinc-900">{direct.person.name}</span>
+            <a
+              className="text-brand-700 underline underline-offset-4"
+              href={withoutProfessional(searchParams)}
+            >
+              {t("professionals.showEveryone")}
+            </a>
+          </div>
+        )}
         {step === "location" && (
           <ul className="space-y-3">
             {locations.map((place) => (
@@ -790,6 +883,17 @@ function BookingWizard({
           />
         )}
 
+        {step === "form" && serviceForm && (
+          <ServiceForm
+            definition={serviceForm.definition}
+            value={formValue}
+            onChange={setFormValue}
+            onComplete={next}
+            submitLabel={t("booking.next")}
+            t={t}
+          />
+        )}
+
         {step === "confirm" && service && date && time && details && (
           <Summary
             rows={[
@@ -853,18 +957,29 @@ function BookingWizard({
                 ? [
                     {
                       label: t("booking.price"),
+                      money: true,
                       value: formatPrice(service.priceAmount, business.currency),
                     },
                     {
                       label: t("booking.discountCode", { code: gift.code }),
+                      money: true,
                       value: `−${formatPrice(gift.discountAmount, business.currency)}`,
+                    },
+                  ]
+                : []),
+              ...(tip
+                ? [
+                    {
+                      label: t("onlineTips.label"),
+                      value: formatPrice(tip, business.currency),
+                      money: true,
                     },
                   ]
                 : []),
             ]}
             total={
-              gift && service.priceAmount
-                ? formatPrice(service.priceAmount - gift.discountAmount, business.currency)
+              (gift || tip) && service.priceAmount
+                ? formatPrice(toPay + tip, business.currency)
                 : price(service.priceAmount)
             }
             paid={
@@ -872,7 +987,7 @@ function BookingWizard({
                 ? {
                     label: t("booking.payNow"),
                     amount: formatPrice(dueNow, business.currency),
-                    rest: toPay - dueNow,
+                    rest: toPay - dueForService,
                     currency: business.currency,
                   }
                 : undefined
@@ -880,16 +995,74 @@ function BookingWizard({
             t={t}
           />
         )}
-        {step === "confirm" && service?.paymentMode === "optional" && toPay > 0 && (
+        {step === "confirm" && optional && toPay > 0 && canPayOnline && (
           <PayChoice
             payNow={payNow}
-            onChange={setPayNow}
+            onChange={(value) => {
+              setPayNow(value);
+              setTipPercent(0);
+            }}
             amount={formatPrice(toPay, business.currency)}
             t={t}
           />
         )}
+        {step === "confirm" && offerTip && (
+          <fieldset className="mt-5 flex flex-wrap gap-2">
+            <legend className="mb-2 text-sm font-medium text-zinc-900">
+              {t("onlineTips.label")}
+            </legend>
+            {([0, 5, 10] as const).map((percent) => {
+              const amount = bookingTip(dueForService, percent);
+              if (methodsFor(dueForService + amount).length === 0) return null;
+              return (
+                <label
+                  key={percent}
+                  className={cn(
+                    "flex flex-1 cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl border px-3 py-3 text-sm",
+                    percent === tipPercent
+                      ? "border-brand-500 ring-1 ring-brand-500"
+                      : "border-zinc-200 hover:border-zinc-300",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="tip"
+                    className="accent-brand-600"
+                    checked={percent === tipPercent}
+                    onChange={() => setTipPercent(percent)}
+                  />
+                  {percent
+                    ? `${percent}% · ${formatPrice(amount, business.currency)}`
+                    : t("onlineTips.none")}
+                </label>
+              );
+            })}
+          </fieldset>
+        )}
+        {step === "confirm" && dueNow > 0 && payMethods.length > 1 && payMethod && (
+          <PayMethodChoice
+            methods={payMethods}
+            chosen={payMethod.provider}
+            onChange={setProvider}
+            t={t}
+          />
+        )}
+        {step === "confirm" && cannotPay && (
+          <div className="mt-4">
+            <Alert>{t("booking.errors.payment_amount_unsupported")}</Alert>
+          </div>
+        )}
         {step === "confirm" && service && service.priceAmount !== 0 && (
-          <GiftCodeBox slug={slug} serviceId={service.id} applied={gift} onApply={setGift} t={t} />
+          <GiftCodeBox
+            slug={slug}
+            serviceId={service.id}
+            applied={gift}
+            onApply={(value) => {
+              setGift(value);
+              setTipPercent(0);
+            }}
+            t={t}
+          />
         )}
         {step === "confirm" && slowCheck && (
           <p className="mt-4 flex items-center gap-2 text-[13px] text-zinc-500" role="status">
@@ -911,6 +1084,7 @@ function BookingWizard({
             <Button
               key="confirm"
               onClick={() => settled() && confirm()}
+              disabled={cannotPay}
               loading={book.isPending || leaving}
             >
               {dueNow > 0 ? (
@@ -1593,7 +1767,7 @@ function Summary({
   paid,
   t,
 }: {
-  rows: { label: string; value: string }[];
+  rows: { label: string; value: string; money?: boolean }[];
   /** `null` for a free service: nothing to pay, nothing to show. */
   total: string | null;
   /** What's paid online, instead of everything at the business. */
@@ -1616,6 +1790,7 @@ function Summary({
             <dd
               className={cn(
                 "min-w-0 font-medium break-words whitespace-pre-line text-zinc-900",
+                row.money && "shrink-0 whitespace-nowrap tabular-nums",
                 row.value.length <= 60 && "text-right",
                 !row.value.includes("@") && "first-letter:uppercase",
               )}
@@ -1635,7 +1810,7 @@ function Summary({
         </div>
       )}
       {paid && (
-        <div className="flex items-center justify-between border-t border-zinc-200 px-5 py-3">
+        <div className="flex items-center justify-between gap-3 border-t border-zinc-200 px-5 py-3">
           <div>
             <span className="text-sm font-medium text-zinc-900">{paid.label}</span>
             {paid.rest > 0 && (
@@ -1644,7 +1819,9 @@ function Summary({
               </p>
             )}
           </div>
-          <span className="font-semibold text-zinc-900 tabular-nums">{paid.amount}</span>
+          <span className="shrink-0 font-semibold whitespace-nowrap text-zinc-900 tabular-nums">
+            {paid.amount}
+          </span>
         </div>
       )}
     </div>
@@ -1697,6 +1874,110 @@ function PayChoice({
   );
 }
 
+/** Who to pay with, when the business offers more than one. */
+function PayMethodChoice({
+  methods,
+  chosen,
+  onChange,
+  t,
+}: {
+  methods: { provider: PaymentProvider; testMode: boolean }[];
+  chosen: PaymentProvider;
+  onChange: (provider: PaymentProvider) => void;
+  t: T;
+}) {
+  return (
+    <fieldset className="mt-4">
+      <legend className="mb-2 text-sm font-medium text-zinc-800">
+        {t("booking.payMethodTitle")}
+      </legend>
+      <div className="grid gap-2">
+        {methods.map(({ provider, testMode }) => (
+          <label
+            key={provider}
+            className={cn(
+              "flex cursor-pointer items-start gap-2.5 rounded-xl border p-3.5 text-sm transition-colors",
+              chosen === provider
+                ? "border-brand-500 ring-1 ring-brand-500"
+                : "border-zinc-200 hover:border-zinc-300",
+            )}
+          >
+            <input
+              type="radio"
+              name="pay-method"
+              className="mt-0.5 accent-brand-600"
+              checked={chosen === provider}
+              onChange={() => onChange(provider)}
+            />
+            <span className="min-w-0 flex-1">
+              <span className="flex flex-wrap items-center gap-2 font-medium text-zinc-900">
+                {t(`booking.payMethods.${provider}`)}
+                {testMode && <Badge tone="warning">{t("booking.payTest")}</Badge>}
+              </span>
+              <span className="block text-[13px] text-zinc-500">
+                {t(`booking.payMethodHints.${provider}`)}
+              </span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+/** Factus Pay: a QR to scan with the bank's app, or a Bre-B key to copy into it. */
+function PayByQr({
+  qrImage,
+  brebKey,
+  declined,
+  amount,
+  until,
+  t,
+}: {
+  qrImage: string;
+  brebKey: string | null;
+  declined: boolean;
+  amount: string;
+  until: string;
+  t: T;
+}) {
+  return (
+    <div className="flex w-full max-w-sm flex-col items-center">
+      <h2 className="text-xl font-semibold text-zinc-900">{t("booking.qrTitle", { amount })}</h2>
+      {declined && (
+        <div className="mt-4">
+          <Alert>{t("booking.qrRetry")}</Alert>
+        </div>
+      )}
+      <p className="mt-2 text-sm text-zinc-500">{t("booking.qrBody", { time: until })}</p>
+      <img
+        src={qrImage}
+        alt={t("booking.qrAlt", { amount })}
+        className="mt-5 size-60 rounded-xl border border-zinc-200 bg-[#fff] object-contain p-3"
+      />
+      <a
+        href={qrImage}
+        download="factus-pay-qr.png"
+        className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-brand-700 hover:underline"
+      >
+        <Download className="size-4" aria-hidden />
+        {t("booking.qrDownload")}
+      </a>
+      {brebKey && (
+        <div className="mt-5 w-full text-left">
+          <p className="mb-1.5 text-sm font-medium text-zinc-800">{t("booking.brebKey")}</p>
+          <CopyField label={t("booking.brebKey")} value={brebKey} />
+          <p className="mt-1.5 text-[13px] text-zinc-500">{t("booking.brebKeyHint", { amount })}</p>
+        </div>
+      )}
+      <p className="mt-6 flex items-center gap-2 text-[13px] text-zinc-500" role="status">
+        <LoaderCircle className="size-4 animate-spin" aria-hidden />
+        {t("booking.qrWaiting")}
+      </p>
+    </div>
+  );
+}
+
 /** The page customers come back to from paying: it follows the payment until it's decided. */
 function PaymentResult({
   slug,
@@ -1741,13 +2022,40 @@ function PaymentResult({
     const until = instantToZoned(Date.parse(payment.expiresAt), browserTimeZone()).time;
     return (
       <div className="flex flex-col items-center px-5 py-14 text-center sm:px-8">
-        <LoaderCircle className="size-9 animate-spin text-brand-600" aria-hidden />
-        <h2 className="mt-5 text-xl font-semibold text-zinc-900">
-          {t("booking.paymentWaitingTitle")}
-        </h2>
-        <p className="mt-2 max-w-sm text-sm text-zinc-500">
-          {t("booking.paymentWaitingBody", { time: until })}
-        </p>
+        {payment.qrImage ? (
+          <PayByQr
+            qrImage={payment.qrImage}
+            brebKey={payment.brebKey}
+            declined={payment.declined}
+            amount={formatPrice(payment.amount, payment.currency)}
+            until={until}
+            t={t}
+          />
+        ) : payment.declined ? (
+          <>
+            <span className="grid size-14 place-items-center rounded-full bg-red-100 text-red-600">
+              <X className="size-7" strokeWidth={3} aria-hidden />
+            </span>
+            <h2 className="mt-5 text-xl font-semibold text-zinc-900">
+              {t("booking.paymentDeclinedTitle")}
+            </h2>
+            <p className="mt-2 max-w-sm text-sm text-zinc-500">
+              {t("booking.paymentDeclinedBody")}
+            </p>
+          </>
+        ) : (
+          <>
+            <LoaderCircle className="size-9 animate-spin text-brand-600" aria-hidden />
+            <h2 className="mt-5 text-xl font-semibold text-zinc-900">
+              {t("booking.paymentWaitingTitle")}
+            </h2>
+            <p className="mt-2 max-w-sm text-sm text-zinc-500">
+              {payment.provider !== "mercadopago" && Date.parse(payment.expiresAt) <= Date.now()
+                ? t("booking.paymentExpiredBody")
+                : t("booking.paymentWaitingBody", { time: until })}
+            </p>
+          </>
+        )}
         {payment.checkoutUrl && (
           <a
             href={payment.checkoutUrl}
@@ -1771,6 +2079,48 @@ function PaymentResult({
         >
           {t("booking.paymentCancel")}
         </button>
+      </div>
+    );
+  }
+  if (payment?.status === "unresolved" || payment?.status === "resolved") {
+    // The money arrived but the appointment isn't booked: only the business can settle it.
+    return (
+      <div className="flex flex-col items-center px-5 py-14 text-center sm:px-8">
+        <span className="grid size-14 place-items-center rounded-full bg-amber-100 text-amber-600">
+          <Clock className="size-7" aria-hidden />
+        </span>
+        <h2 className="mt-5 text-xl font-semibold text-zinc-900">
+          {t(
+            payment.status === "resolved"
+              ? "booking.paymentResolvedTitle"
+              : "booking.paymentUnresolvedTitle",
+          )}
+        </h2>
+        <p className="mt-2 max-w-sm text-sm text-zinc-500">
+          {t(
+            payment.status === "resolved"
+              ? "booking.paymentResolvedBody"
+              : "booking.paymentUnresolvedBody",
+            { business: business.name },
+          )}
+        </p>
+        {appointment && (
+          <p className="mt-3 text-sm font-medium text-zinc-900">
+            {t("booking.paymentReference", { code: appointment.code })}
+          </p>
+        )}
+        {business.phone && (
+          <a
+            href={`tel:${business.phone}`}
+            className={buttonClass({ variant: "secondary", className: "mt-6" })}
+          >
+            {formatPhone(business.phone)}
+          </a>
+        )}
+        <Button className="mt-4" onClick={onAgain}>
+          <RotateCcw className="size-4" aria-hidden />
+          {t("booking.bookAgain")}
+        </Button>
       </div>
     );
   }
@@ -1936,6 +2286,20 @@ function BookingDone({
           )}
         </div>
       )}
+      {appointment.formToken && (
+        <div className="mt-5 w-full max-w-md rounded-xl border border-brand-100 bg-brand-50 px-4 py-3 text-left">
+          <p className="text-sm font-medium text-brand-700">{t("serviceForms.public.pending")}</p>
+          <p className="mt-1 text-[13px] text-brand-700/80">{t("serviceForms.public.keepLink")}</p>
+          <a
+            href={`/f/${appointment.formToken}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={buttonClass({ size: "sm", className: "mt-3 w-full" })}
+          >
+            {t("serviceForms.public.fill")}
+          </a>
+        </div>
+      )}
       <AddToCalendar appointment={appointment} business={business} t={t} locale={locale} />
       <div className="mt-7 w-full max-w-md text-left">
         <Summary
@@ -1972,10 +2336,20 @@ function BookingDone({
               ? [{ label: t("booking.professional"), value: appointment.resourceName }]
               : []),
             { label: t("booking.service"), value: appointment.serviceName },
+            ...(appointment.onlineTip
+              ? [
+                  {
+                    label: t("onlineTips.paid"),
+                    money: true,
+                    value: formatPrice(appointment.onlineTip, appointment.currency),
+                  },
+                ]
+              : []),
             ...(appointment.discountAmount > 0
               ? [
                   {
                     label: t("booking.discount"),
+                    money: true,
                     value: `−${formatPrice(appointment.discountAmount, appointment.currency)}`,
                   },
                 ]
@@ -1987,7 +2361,9 @@ function BookingDone({
               : appointment.priceAmount === null
                 ? t("services.priceOnRequest")
                 : formatPrice(
-                    appointment.priceAmount - appointment.discountAmount,
+                    appointment.priceAmount -
+                      appointment.discountAmount +
+                      (appointment.onlineTip ?? 0),
                     appointment.currency,
                   )
           }
@@ -1996,7 +2372,11 @@ function BookingDone({
               ? {
                   label: t("booking.paidOnline"),
                   amount: formatPrice(paid, appointment.currency),
-                  rest: (appointment.priceAmount ?? 0) - appointment.discountAmount - paid,
+                  rest:
+                    (appointment.priceAmount ?? 0) -
+                    appointment.discountAmount +
+                    (appointment.onlineTip ?? 0) -
+                    paid,
                   currency: appointment.currency,
                 }
               : undefined

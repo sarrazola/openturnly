@@ -1,8 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
-import { type Business, bookingLinks, businesses } from "../db/schema.ts";
+import { type Business, bookingLinks, businesses, menuSettings } from "../db/schema.ts";
 import { imageUrls } from "./images.ts";
-import { findSentSurvey } from "./surveys.ts";
 
 const escapeHtml = (text: string) =>
   text.replace(
@@ -17,11 +16,26 @@ async function pageOf(
   pathname: string,
 ): Promise<{ business: Business; title: string; description: string | null } | null> {
   const [first = "", second, ...rest] = pathname.split("/").filter(Boolean);
-  if (rest.length > 0) return null;
-  if (first === "e") {
-    const found = second ? await findSentSurvey(db, second) : null;
-    return found && { business: found.business, title: found.business.name, description: null };
+  if (rest.length > 0) {
+    if (rest.length !== 1 || second?.toLowerCase() !== "menu" || rest[0]?.toLowerCase() !== "view")
+      return null;
+    const [row] = await db
+      .select({ business: businesses })
+      .from(businesses)
+      .innerJoin(menuSettings, eq(menuSettings.businessId, businesses.id))
+      .where(
+        and(
+          eq(businesses.slug, first.toLowerCase()),
+          eq(businesses.menuEnabled, true),
+          eq(menuSettings.published, true),
+        ),
+      );
+    if (!row) return null;
+    const { business } = row;
+    const label = business.locale === "en" ? "Menu" : "Carta";
+    return { business, title: `${label} · ${business.name}`, description: business.description };
   }
+  if (first === "e") return null;
   const [business] = await db
     .select()
     .from(businesses)
@@ -47,11 +61,25 @@ async function pageOf(
 }
 
 /**
- * A customer's page (booking, survey, a business's sign-in) goes out already in the
+ * A public page (booking, menu, a business's sign-in) goes out already in the
  * business's name, logo and colour. Chats and social networks read only this HTML to preview
  * a link, and the browser tab shows it while the app loads. Any other page goes out as built.
  */
 export async function withBusinessHead(db: Db, html: string, pathname: string, origin: string) {
+  // A preview must never resolve a private link or reveal whether it is valid.
+  const privateRoute = /^\/(e|f)\/[^/]+\/*$/i.exec(pathname);
+  if (privateRoute) {
+    const title = privateRoute[1]?.toLowerCase() === "e" ? "Encuesta" : "Formulario";
+    return html
+      .replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`)
+      .replace(/<link rel="icon"[^>]*>/, '<link rel="icon" href="data:," />')
+      .replace(/<meta name="theme-color"[^>]*>/, "")
+      .replace(/<script>[^<]*openturnly\.theme[^<]*<\/script>/, "")
+      .replace(
+        "</head>",
+        '<meta name="robots" content="noindex, nofollow, noarchive" /><meta name="referrer" content="no-referrer" /></head>',
+      );
+  }
   const page = await pageOf(db, pathname);
   if (!page) return html;
   const { business } = page;
@@ -71,12 +99,11 @@ export async function withBusinessHead(db: Db, html: string, pathname: string, o
   let result = html
     .replace(/<title>[^<]*<\/title>/, () => `<title>${escapeHtml(page.title)}</title>`)
     .replace("</head>", () => `${tags}</head>`);
-  if (logoUrl) {
-    result = result.replace(
-      /<link rel="icon"[^>]*>/,
-      () => `<link rel="icon" href="${escapeHtml(logoUrl)}" />`,
-    );
-  }
+  // Keep the app icon on the admin side only, even if this business has no logo yet.
+  result = result.replace(
+    /<link rel="icon"[^>]*>/,
+    () => `<link rel="icon" href="${escapeHtml(logoUrl ?? "data:,")}" />`,
+  );
   if (business.brandColor) {
     result = result.replace(
       /<meta name="theme-color"[^>]*>/,

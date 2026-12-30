@@ -11,6 +11,7 @@ import type { Automations } from "./automations.ts";
 import type { BookingGuard } from "./booking-guard.ts";
 import type { CalendarSync } from "./calendar-sync.ts";
 import type { Email } from "./email.ts";
+import type { Kapso } from "./kapso.ts";
 import type { Notifications } from "./notifications.ts";
 import type { Payments } from "./payments.ts";
 import type { Sms } from "./sms.ts";
@@ -23,6 +24,7 @@ export type Deps = {
   guard: BookingGuard;
   automations: Automations;
   whatsapp: Whatsapp;
+  kapso: Kapso;
   email: Email;
   sms: Sms;
   payments: Payments;

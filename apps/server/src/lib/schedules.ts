@@ -110,6 +110,78 @@ export async function loadSchedules(
   if (onlyResources) candidates = candidates.filter((id) => onlyResources.has(id));
   if (candidates.length === 0) return [];
 
+  const { hours, locationHours, closedRows, holidays, windowStart, windowEnd, blocks } =
+    await locationCalendar(db, business, locationId, fromDate, toDate);
+  const people = candidates.filter((candidate): candidate is string => candidate !== null);
+  const booked = await db
+    .select({
+      locationId: appointments.locationId,
+      resourceId: appointments.resourceId,
+      start: appointments.startsAt,
+      end: appointments.endsAt,
+      before: appointments.bufferBeforeMin,
+      after: appointments.bufferAfterMin,
+    })
+    .from(appointments)
+    .where(
+      and(
+        eq(appointments.businessId, business.id),
+        inArray(appointments.status, BUSY_STATUSES),
+        lt(appointments.startsAt, windowEnd),
+        gt(appointments.endsAt, windowStart),
+        ignoreAppointmentId ? ne(appointments.id, ignoreAppointmentId) : undefined,
+        people.length === candidates.length
+          ? inArray(appointments.resourceId, people)
+          : eq(appointments.locationId, locationId),
+      ),
+    );
+
+  return candidates.map((candidate) => {
+    const own = hours.filter((range) => candidate !== null && range.resourceId === candidate);
+    // Without professionals the location takes one appointment at a time.
+    const theirs = booked.filter((row) =>
+      candidate === null ? row.locationId === locationId : row.resourceId === candidate,
+    );
+    const dailyCounts = new Map<string, number>();
+    for (const row of theirs) {
+      const day = instantToZoned(row.start.getTime(), business.timezone).date;
+      dailyCounts.set(day, (dailyCounts.get(day) ?? 0) + 1);
+    }
+    const ownLimit = team.find((member) => member.id === candidate)?.maxDailyAppointments;
+    return {
+      resourceId: candidate,
+      hours: own.length > 0 ? own : locationHours,
+      closedDates: new Set([
+        ...holidays,
+        ...closedRows
+          .filter((row) => row.resourceId === null || row.resourceId === candidate)
+          .map((row) => row.date),
+      ]),
+      // Each appointment keeps its own margins free too.
+      busy: [
+        ...theirs.map((row) => ({
+          start: row.start.getTime() - row.before * 60_000,
+          end: row.end.getTime() + row.after * 60_000,
+        })),
+        ...blocks
+          .filter((row) => row.resourceId === null || row.resourceId === candidate)
+          .map((row) => ({ start: row.start.getTime(), end: row.end.getTime() })),
+        ...(outsideBusy?.get(candidate) ?? []),
+      ],
+      dailyLimit: ownLimit ?? business.maxDailyAppointments,
+      dailyCounts,
+    };
+  });
+}
+
+/** Opening rules shared by professionals and physical tables. */
+export async function locationCalendar(
+  db: Queryable,
+  business: Business,
+  locationId: string,
+  fromDate: string,
+  toDate: string,
+) {
   const hours = await db
     .select()
     .from(weeklyHours)
@@ -171,30 +243,6 @@ export async function loadSchedules(
   // Wide window on purpose: time zones can shift a date by up to a day either way.
   const windowStart = new Date(`${addDays(fromDate, -1)}T00:00:00Z`);
   const windowEnd = new Date(`${addDays(toDate, 2)}T00:00:00Z`);
-  const people = candidates.filter((candidate): candidate is string => candidate !== null);
-  const booked = await db
-    .select({
-      locationId: appointments.locationId,
-      resourceId: appointments.resourceId,
-      start: appointments.startsAt,
-      end: appointments.endsAt,
-      before: appointments.bufferBeforeMin,
-      after: appointments.bufferAfterMin,
-    })
-    .from(appointments)
-    .where(
-      and(
-        eq(appointments.businessId, business.id),
-        inArray(appointments.status, BUSY_STATUSES),
-        lt(appointments.startsAt, windowEnd),
-        gt(appointments.endsAt, windowStart),
-        ignoreAppointmentId ? ne(appointments.id, ignoreAppointmentId) : undefined,
-        people.length === candidates.length
-          ? inArray(appointments.resourceId, people)
-          : eq(appointments.locationId, locationId),
-      ),
-    );
-
   const blocks = await db
     .select({
       resourceId: timeBlocks.resourceId,
@@ -211,40 +259,5 @@ export async function loadSchedules(
       ),
     );
 
-  return candidates.map((candidate) => {
-    const own = hours.filter((range) => candidate !== null && range.resourceId === candidate);
-    // Without professionals the location takes one appointment at a time.
-    const theirs = booked.filter((row) =>
-      candidate === null ? row.locationId === locationId : row.resourceId === candidate,
-    );
-    const dailyCounts = new Map<string, number>();
-    for (const row of theirs) {
-      const day = instantToZoned(row.start.getTime(), business.timezone).date;
-      dailyCounts.set(day, (dailyCounts.get(day) ?? 0) + 1);
-    }
-    const ownLimit = team.find((member) => member.id === candidate)?.maxDailyAppointments;
-    return {
-      resourceId: candidate,
-      hours: own.length > 0 ? own : locationHours,
-      closedDates: new Set([
-        ...holidays,
-        ...closedRows
-          .filter((row) => row.resourceId === null || row.resourceId === candidate)
-          .map((row) => row.date),
-      ]),
-      // Each appointment keeps its own margins free too.
-      busy: [
-        ...theirs.map((row) => ({
-          start: row.start.getTime() - row.before * 60_000,
-          end: row.end.getTime() + row.after * 60_000,
-        })),
-        ...blocks
-          .filter((row) => row.resourceId === null || row.resourceId === candidate)
-          .map((row) => ({ start: row.start.getTime(), end: row.end.getTime() })),
-        ...(outsideBusy?.get(candidate) ?? []),
-      ],
-      dailyLimit: ownLimit ?? business.maxDailyAppointments,
-      dailyCounts,
-    };
-  });
+  return { hours, locationHours, closedRows, holidays, windowStart, windowEnd, blocks };
 }

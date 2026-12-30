@@ -1,4 +1,4 @@
-import { formatPrice, paymentConnectionSchema } from "@openturnly/core";
+import { COLOMBIAN_PROVIDERS, formatPrice, paymentConnectionSchema } from "@openturnly/core";
 import { CreditCard } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -10,8 +10,9 @@ import { Alert, Badge, Button, CopyField, Field, Spinner } from "../../component
 import { errorMessage, type FieldErrors, fieldMessage, validate } from "../../lib/forms.ts";
 import { usePaymentMutations, usePayments } from "../../lib/payments.ts";
 import { useBusinessContext } from "./business.tsx";
+import { PaymentAccountCard, UnresolvedPayments } from "./payment-accounts.tsx";
 
-/** Settings → Payments: the Mercado Pago account customers pay into from the booking page. */
+/** Settings → Payments: the accounts customers pay into from the booking page. */
 export function PaymentsTab() {
   const { t } = useTranslation();
   const { business } = useBusinessContext();
@@ -23,7 +24,8 @@ export function PaymentsTab() {
 
   if (payments.isPending) return <Spinner />;
   if (payments.isError) return <Alert>{errorMessage(t, payments.error)}</Alert>;
-  const { connection, webhookUrl, refunds } = payments.data;
+  const { connection, webhookUrl, refunds, accounts, unresolved } = payments.data;
+  const othersOn = accounts.some((account) => account.enabled);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -41,7 +43,9 @@ export function PaymentsTab() {
   const remove = async () => {
     const ok = await confirm({
       title: t("paymentSettings.disconnectTitle"),
-      description: t("paymentSettings.disconnectBody"),
+      description: t(
+        othersOn ? "paymentAccounts.disconnectBody" : "paymentSettings.disconnectBody",
+      ),
       confirmLabel: t("paymentSettings.disconnect"),
       tone: "danger",
     });
@@ -54,6 +58,7 @@ export function PaymentsTab() {
 
   return (
     <div className="space-y-5">
+      <UnresolvedPayments businessId={business.id} payments={unresolved} status="unresolved" />
       <SettingsCard
         title={t("paymentSettings.title")}
         description={t("paymentSettings.description")}
@@ -121,26 +126,39 @@ export function PaymentsTab() {
         )}
       </SettingsCard>
       {connection && (
-        <>
-          <SettingsCard
-            title={t("paymentSettings.nextTitle")}
-            description={t("paymentSettings.nextBody")}
+        <SettingsCard
+          title={t("paymentSettings.webhookTitle")}
+          description={t("paymentSettings.webhookHint")}
+        >
+          <CopyField label={t("paymentSettings.webhook")} value={webhookUrl} />
+        </SettingsCard>
+      )}
+      {/* Both only work in Colombian pesos. One connected before stays in sight. */}
+      {COLOMBIAN_PROVIDERS.map((provider) => {
+        const account = accounts.find((one) => one.provider === provider);
+        if (business.currency !== "COP" && !account) return null;
+        return (
+          <PaymentAccountCard
+            key={provider}
+            businessId={business.id}
+            provider={provider}
+            account={account}
+          />
+        );
+      })}
+      {(connection || othersOn) && (
+        <SettingsCard
+          title={t("paymentSettings.nextTitle")}
+          description={t("paymentSettings.nextBody")}
+        >
+          <Link
+            to="../services"
+            relative="path"
+            className="text-sm font-medium text-brand-700 hover:underline"
           >
-            <Link
-              to="../services"
-              relative="path"
-              className="text-sm font-medium text-brand-700 hover:underline"
-            >
-              {t("paymentSettings.nextLink")}
-            </Link>
-          </SettingsCard>
-          <SettingsCard
-            title={t("paymentSettings.webhookTitle")}
-            description={t("paymentSettings.webhookHint")}
-          >
-            <CopyField label={t("paymentSettings.webhook")} value={webhookUrl} />
-          </SettingsCard>
-        </>
+            {t("paymentSettings.nextLink")}
+          </Link>
+        </SettingsCard>
       )}
       {refunds.length > 0 && (
         <SettingsCard
@@ -175,6 +193,7 @@ export function PaymentsTab() {
           )}
         </SettingsCard>
       )}
+      <UnresolvedPayments businessId={business.id} payments={unresolved} status="resolved" />
     </div>
   );
 }

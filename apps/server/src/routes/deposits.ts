@@ -5,6 +5,7 @@ import { z } from "zod";
 import { appointments, customers, deposits, locations, sales } from "../db/schema.ts";
 import { apiError, type BusinessEnv, type Deps, parseBody } from "../lib/http.ts";
 import { resolveLocation } from "../lib/locations.ts";
+import { lockSales } from "../lib/sales.ts";
 
 const listQuery = z.object({
   from: z.iso.datetime({ offset: true }).optional(),
@@ -28,6 +29,9 @@ export function depositRoutes({ db }: Deps) {
         voidedAt: deposits.voidedAt,
         appointmentId: deposits.appointmentId,
         appointmentCode: appointments.code,
+        appointmentStatus: appointments.status,
+        onlineTip: appointments.onlineTip,
+        professionalId: appointments.resourceId,
         locationId: deposits.locationId,
         locationName: locations.name,
         appliedSale: { id: sales.id, number: sales.number },
@@ -55,7 +59,14 @@ export function depositRoutes({ db }: Deps) {
       )
       .orderBy(desc(deposits.createdAt))
       .then((rows) =>
-        rows.map((row) => ({ ...row, appliedSale: row.appliedSale?.id ? row.appliedSale : null })),
+        rows.map(({ onlineTip, professionalId, appointmentStatus, ...row }) => ({
+          ...row,
+          appliedSale: row.appliedSale?.id ? row.appliedSale : null,
+          // Cancellation releases the whole deposit as credit for this customer.
+          ...(row.method === "online" && onlineTip && appointmentStatus !== "cancelled"
+            ? { onlineTip, professionalId }
+            : {}),
+        })),
       );
 
   return (
@@ -116,19 +127,22 @@ export function depositRoutes({ db }: Deps) {
       /** Gives a deposit back: only while it hasn't paid for a sale. */
       .post("/:depositId/void", async (c) => {
         const businessId = c.get("business").id;
-        const [current] = await db
-          .select()
-          .from(deposits)
-          .where(
-            and(eq(deposits.businessId, businessId), eq(deposits.id, c.req.param("depositId"))),
-          );
-        if (!current) throw apiError(404, "deposit_not_found");
-        if (current.appliedSaleId) throw apiError(409, "deposit_used");
-        await db
-          .update(deposits)
-          .set({ status: "void", voidedAt: new Date() })
-          .where(eq(deposits.id, current.id));
-        const [deposit] = await list(businessId, { id: current.id });
+        const id = c.req.param("depositId");
+        await db.transaction(async (tx) => {
+          await lockSales(tx, businessId);
+          const [current] = await tx
+            .select()
+            .from(deposits)
+            .where(and(eq(deposits.businessId, businessId), eq(deposits.id, id)));
+          if (!current) throw apiError(404, "deposit_not_found");
+          if (current.appliedSaleId) throw apiError(409, "deposit_used");
+          if (current.status !== "active") return;
+          await tx
+            .update(deposits)
+            .set({ status: "void", voidedAt: new Date() })
+            .where(eq(deposits.id, id));
+        });
+        const [deposit] = await list(businessId, { id });
         return c.json({ deposit });
       })
   );

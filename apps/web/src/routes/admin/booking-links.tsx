@@ -2,6 +2,7 @@ import { bookingLinkSchema, slugify } from "@openturnly/core";
 import { Link2, Plus } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { BookingQr } from "../../components/booking-qr.tsx";
 import { Checklist } from "../../components/checklist.tsx";
 import { useConfirm } from "../../components/confirm.tsx";
 import { EmptyState, Modal, PageHeader, Switch } from "../../components/controls.tsx";
@@ -23,6 +24,7 @@ import {
   useBookingLinkMutations,
   useBookingLinks,
 } from "../../lib/booking-links.ts";
+import { DEFAULT_BRAND } from "../../lib/brand.ts";
 import { useServices } from "../../lib/catalog.ts";
 import { formatDuration } from "../../lib/format.ts";
 import {
@@ -246,10 +248,25 @@ function BookingLinkForm({ link, onClose }: { link: BookingLink | null; onClose:
           )}
         </Field>
         {link?.active && (
-          <CopyField
-            value={bookingLinkUrl(business.slug, link.slug)}
-            label={t("bookingLinks.copy")}
-          />
+          <>
+            <CopyField
+              value={bookingLinkUrl(business.slug, link.slug)}
+              label={t("bookingLinks.copy")}
+            />
+            <details>
+              <summary className="mb-3 cursor-pointer text-sm font-medium text-brand-700">
+                {t("settings.qrTitle")}
+              </summary>
+              <BookingQr
+                url={bookingLinkUrl(business.slug, link.slug)}
+                color={business.brandColor ?? DEFAULT_BRAND}
+                logoUrl={business.logoUrl}
+                name={link.name}
+                locale={business.locale}
+                fileName={`qr-${business.slug}-${link.slug}`}
+              />
+            </details>
+          </>
         )}
         <Field
           label={t("bookingLinks.description")}

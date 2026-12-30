@@ -1,25 +1,31 @@
 import {
   answersSchema,
+  instantToZoned,
   isDateString,
   isTimeString,
   parseTime,
   slotsForDate,
   staffBookingSchema,
+  WHATSAPP_ATTENDANCE_TEMPLATE_NAME,
+  WHATSAPP_VARIABLE_DATA,
+  whatsappAttendanceRequestSchema,
+  whatsappVariables,
   zonedTimeToInstant,
 } from "@openturnly/core";
 import { and, asc, eq, gt, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import {
+  appointmentConfirmations,
   appointments,
   BUSY_STATUSES,
   type Business,
   customers,
-  deposits,
   giftCards,
   locations,
   resources,
   services,
+  waitingEntries,
 } from "../db/schema.ts";
 import type { BusinessAccess } from "../lib/access.ts";
 import {
@@ -29,10 +35,13 @@ import {
   zoneToKeep,
 } from "../lib/appointment-changes.ts";
 import { assignProfessional } from "../lib/assignment.ts";
+import { automationValues } from "../lib/automations.ts";
 import { newBookingCode } from "../lib/codes.ts";
 import { matchCustomer, saveBookingCustomer } from "../lib/customers.ts";
 import { apiError, type BusinessEnv, type Deps, parseBody, validateWith } from "../lib/http.ts";
+import { attendanceButtonLabels } from "../lib/kapso.ts";
 import { resolveLocation } from "../lib/locations.ts";
+import { appointmentCredits } from "../lib/memberships.ts";
 import { chargedAppointments } from "../lib/sales.ts";
 import { loadSchedules } from "../lib/schedules.ts";
 
@@ -57,7 +66,15 @@ const rescheduleSchema = z.object({
 });
 
 /** The business calendar: appointments between two instants, with who booked them. */
-export function appointmentRoutes({ db, automations, notifications, calendar }: Deps) {
+export function appointmentRoutes({
+  db,
+  config,
+  automations,
+  notifications,
+  calendar,
+  whatsapp,
+  kapso,
+}: Deps) {
   /** An appointment of the business, whatever its status; professionals only reach their own. */
   const findAny = async (businessId: string, appointmentId: string, access: BusinessAccess) => {
     const [appointment] = await db
@@ -155,6 +172,7 @@ export function appointmentRoutes({ db, automations, notifications, calendar }: 
             resourceName: appointments.resourceName,
             priceAmount: appointments.priceAmount,
             discountAmount: appointments.discountAmount,
+            onlineTip: appointments.onlineTip,
             giftCode: giftCards.code,
             answers: appointments.answers,
             source: appointments.source,
@@ -197,27 +215,17 @@ export function appointmentRoutes({ db, automations, notifications, calendar }: 
           .orderBy(asc(appointments.startsAt));
         // Whether each one was charged, and the deposits waiting to pay for it.
         const ids = rows.map((row) => row.id);
-        const charged = await chargedAppointments(db, ids);
-        const waiting =
-          ids.length > 0 && access.role !== "professional"
-            ? await db
-                .select({ appointmentId: deposits.appointmentId, amount: deposits.amount })
-                .from(deposits)
-                .where(
-                  and(
-                    inArray(deposits.appointmentId, ids),
-                    eq(deposits.status, "active"),
-                    isNull(deposits.appliedSaleId),
-                  ),
-                )
-            : [];
+        const [charged, confirmations, credits] = await Promise.all([
+          chargedAppointments(db, ids),
+          kapso.latestConfirmations(c.get("business").id, ids),
+          appointmentCredits(db, c.get("business").id, access.role === "professional" ? [] : rows),
+        ]);
         return c.json({
-          appointments: rows.map((row) => ({
+          appointments: rows.map(({ onlineTip: _onlineTip, ...row }) => ({
             ...row,
             sale: charged.get(row.id) ?? null,
-            depositAmount: waiting
-              .filter((deposit) => deposit.appointmentId === row.id)
-              .reduce((sum, deposit) => sum + deposit.amount, 0),
+            depositAmount: credits.get(row.id) ?? 0,
+            attendanceConfirmation: confirmations.get(row.id) ?? null,
           })),
         });
       })
@@ -299,6 +307,34 @@ export function appointmentRoutes({ db, automations, notifications, calendar }: 
             customerId = await saveBookingCustomer(tx, business.id, match, details);
           }
 
+          // Claim and book in one transaction. A racing booking or a taken time rolls
+          // the claim back, so the person keeps their place in line.
+          if (input.waitingId) {
+            if (!business.waitingListEnabled || access.role === "professional") {
+              throw apiError(403, "forbidden");
+            }
+            const [entry] = await tx
+              .delete(waitingEntries)
+              .where(
+                and(
+                  eq(waitingEntries.businessId, business.id),
+                  eq(waitingEntries.id, input.waitingId),
+                  eq(waitingEntries.customerId, customerId),
+                  eq(waitingEntries.serviceId, service.id),
+                  eq(waitingEntries.locationId, location.id),
+                  eq(waitingEntries.date, input.date),
+                ),
+              )
+              .returning();
+            if (
+              !entry ||
+              input.time < entry.earliest ||
+              input.time > entry.latest ||
+              startsAt < Date.now()
+            ) {
+              throw apiError(409, "slot_taken");
+            }
+          }
           const [clash] = await tx
             .select({ code: appointments.code, startsAt: appointments.startsAt })
             .from(appointments)
@@ -522,6 +558,125 @@ export function appointmentRoutes({ db, automations, notifications, calendar }: 
         // Already cancelled: nothing changes and nothing is sent again.
         const existing = await findAny(business.id, appointment.id, access);
         return c.json({ appointment: { id: existing.id, status: existing.status } });
+      })
+
+      /**
+       * Sends an interactive WhatsApp attendance confirmation request for a confirmed
+       * appointment and creates a correlated pending confirmation record without modifying
+       * the appointment itself.
+       */
+      .post("/:appointmentId/whatsapp-confirmation", async (c) => {
+        const business = c.get("business");
+        const access = c.get("access");
+        const appointment = await findAppointment(
+          business.id,
+          c.req.param("appointmentId"),
+          access,
+        );
+        const raw = await c.req.text();
+        let input = whatsappAttendanceRequestSchema.parse({});
+        if (raw.trim()) {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(raw);
+          } catch {
+            throw apiError(400, "invalid_json");
+          }
+          input = validateWith(whatsappAttendanceRequestSchema, parsed);
+        }
+        const [customer] = await db
+          .select()
+          .from(customers)
+          .where(
+            and(eq(customers.id, appointment.customerId), eq(customers.businessId, business.id)),
+          );
+        if (!customer?.phone) throw apiError(409, "whatsapp_no_phone");
+        const sender = await whatsapp.senderForBusiness(business.id);
+        if (!sender) throw apiError(409, "whatsapp_not_connected");
+
+        const confirmation = await kapso.createPendingConfirmation({
+          businessId: business.id,
+          appointmentId: appointment.id,
+          provider: sender.provider,
+          phoneNumberId: sender.phoneNumberId,
+          customerPhone: customer.phone,
+          expiresAt: appointment.endsAt,
+        });
+        if (!confirmation) throw apiError(500, "internal_error");
+
+        const locale = input.language ?? (business.locale === "en" ? "en" : "es");
+        const labels = attendanceButtonLabels(locale);
+        let sendResult: { ok: boolean; error: string | null; messageId: string | null };
+
+        if (input.mode === "interactive" && sender.provider === "kapso") {
+          const start = instantToZoned(appointment.startsAt.getTime(), business.timezone);
+          const timeText = new Intl.DateTimeFormat(locale, {
+            hour: "numeric",
+            minute: "2-digit",
+            hour12: true,
+            timeZone: "UTC",
+          }).format(new Date(`${start.date}T${start.time}:00Z`));
+          const body =
+            locale === "en"
+              ? `Hi ${customer.firstName}, please confirm your attendance at ${business.name} on ${start.date} at ${timeText} (code ${appointment.code}).`
+              : `Hola ${customer.firstName}, por favor confirma tu asistencia en ${business.name} el ${start.date} a las ${timeText} (código ${appointment.code}).`;
+          sendResult = await kapso.sendInteractiveButtons(sender, {
+            to: customer.phone,
+            body,
+            buttons: [
+              { id: `ot_att:confirm:${confirmation.token}`, title: labels.confirm },
+              { id: `ot_att:decline:${confirmation.token}`, title: labels.decline },
+            ],
+          });
+        } else {
+          const values = automationValues(
+            business,
+            { appointment, customer },
+            "appointment.reminder",
+            config.appUrl,
+          );
+          const variableNames = [
+            "customer_name",
+            "business_name",
+            "appointment_date",
+            "appointment_time",
+            "booking_code",
+            "business_address",
+          ];
+          sendResult = await whatsapp.sendResolved(sender, {
+            to: customer.phone,
+            template: input.template ?? WHATSAPP_ATTENDANCE_TEMPLATE_NAME,
+            language: locale,
+            variables: whatsappVariables(
+              variableNames.map((name) => ({
+                name,
+                value: WHATSAPP_VARIABLE_DATA[name] ?? "",
+              })),
+              values,
+            ),
+          });
+        }
+
+        if (sendResult.ok && sendResult.messageId) {
+          await kapso.attachOutboundMessageId(confirmation.id, sendResult.messageId);
+        } else if (!sendResult.ok) {
+          await db
+            .delete(appointmentConfirmations)
+            .where(eq(appointmentConfirmations.id, confirmation.id));
+        }
+
+        return c.json({
+          ok: sendResult.ok,
+          error: sendResult.error,
+          messageId: sendResult.messageId,
+          confirmation: sendResult.ok
+            ? {
+                id: confirmation.id,
+                status: confirmation.status,
+                provider: confirmation.provider,
+              }
+            : null,
+        });
       })
   );
 }

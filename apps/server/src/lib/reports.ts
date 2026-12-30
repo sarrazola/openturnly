@@ -6,7 +6,7 @@ import {
   weekdayOf,
   zonedTimeToInstant,
 } from "@openturnly/core";
-import { and, asc, count, eq, gte, inArray, isNull, lt, lte, ne, sql } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, isNull, lt, lte, notInArray, sql } from "drizzle-orm";
 import {
   appointments,
   type Business,
@@ -294,7 +294,7 @@ export async function summaryReport(
     })
     .from(saleItems)
     .innerJoin(sales, eq(sales.id, saleItems.saleId))
-    .where(and(paidSales, ne(saleItems.kind, "gift_card")))
+    .where(and(paidSales, notInArray(saleItems.kind, ["gift_card", "membership"])))
     .groupBy(saleItems.name)
     .orderBy(sql`sum(${saleItems.total}) desc`)
     .limit(8);
@@ -504,7 +504,12 @@ export async function commissionsReport(
             commissionType: saleItems.commissionType,
           })
           .from(saleItems)
-          .where(and(inArray(saleItems.saleId, ids), ne(saleItems.kind, "gift_card")))
+          .where(
+            and(
+              inArray(saleItems.saleId, ids),
+              notInArray(saleItems.kind, ["gift_card", "membership"]),
+            ),
+          )
       : [],
     ids.length > 0
       ? db
