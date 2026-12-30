@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -28,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.AccessTime
-import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.EditCalendar
@@ -119,9 +117,11 @@ import org.openturnly.mobile.ui.tabular
 
 /**
  * One appointment: the header (customer, status, code, when, what, who,
- * where), the customer's contact and notes, the payment, the booking answers,
- * the details and the secondary actions, with the main ones in a bar pinned to
- * the bottom. Exactly the actions the web offers for its status and the role.
+ * where), the customer's notes, the payment, the booking answers, the details
+ * and the secondary actions, with the main ones in a bar pinned to the bottom.
+ * How to reach the customer is on their page, one tap from the header;
+ * professionals can't open it, so they get the contact here. Exactly the
+ * actions the web offers for its status and the role.
  */
 @Composable
 fun AppointmentDetailScreen(model: AppModel, initial: Appointment) {
@@ -171,10 +171,11 @@ fun AppointmentDetailScreen(model: AppModel, initial: Appointment) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (gone) NoticeBanner(Copy.agenda.gone)
-            Header(model, appointment)
+            val opensCustomer = Appointments.Action.VIEW_CUSTOMER in actions
+            Header(model, appointment, opensCustomer)
             if (appointment.mode == "online" && appointment.status != "cancelled") MeetingCard(appointment.meetingUrl)
             if (appointment.status == "pending_payment") NoticeBanner(Copy.agenda.pendingPaymentHint, icon = Icons.Outlined.Schedule)
-            CustomerCard(model, appointment, showCustomer = Appointments.Action.VIEW_CUSTOMER in actions)
+            if (!opensCustomer) CustomerCard(appointment)
             if (isAdmin && appointment.customer.id.isNotEmpty()) {
                 val notes = rememberLoader(appointment.customer.id) { model.call { customer(it, appointment.customer.id) } }
                 Column {
@@ -263,7 +264,7 @@ fun AppointmentDetailScreen(model: AppModel, initial: Appointment) {
 
 /** The customer, the status and code, and the when, what, who and where of it. */
 @Composable
-private fun Header(model: AppModel, appointment: Appointment) {
+private fun Header(model: AppModel, appointment: Appointment, opensCustomer: Boolean) {
     val ext = LocalExtended.current
     val context = LocalContext.current
     val zone = model.zone
@@ -274,8 +275,15 @@ private fun Header(model: AppModel, appointment: Appointment) {
     val day = start?.let { BusinessTime.localDate(it, zone) }
     val name = Names.full(appointment.customer.firstName, appointment.customer.lastName)
     val status = Appointments.status(appointment, model.agenda.now)
+    val openCustomer = {
+        val customer = appointment.customer
+        model.nav.push(Route.CustomerDetail(CustomerSummary(id = customer.id, shortId = customer.shortId, firstName = customer.firstName, lastName = customer.lastName, email = customer.email, phone = customer.phone)))
+    }
     AppCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable(enabled = opensCustomer, onClickLabel = Copy.agenda.viewCustomer, onClick = openCustomer),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Avatar(name, size = 56.dp)
             Column(Modifier.padding(start = 14.dp).weight(1f)) {
                 Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -288,6 +296,12 @@ private fun Header(model: AppModel, appointment: Appointment) {
                             .padding(horizontal = 4.dp, vertical = 2.dp)
                             .semantics { contentDescription = "${Copy.common.code} ${appointment.code}" },
                     )
+                }
+                if (opensCustomer) {
+                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(Copy.agenda.viewCustomer, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    }
                 }
             }
         }
@@ -332,9 +346,9 @@ private fun HeaderRow(icon: ImageVector, text: String) {
     }
 }
 
-/** «CLIENTE»: how to reach them, and (admins) the way to their page. */
+/** «CLIENTE»: how to reach them, for whoever can't open their page. */
 @Composable
-private fun CustomerCard(model: AppModel, appointment: Appointment, showCustomer: Boolean) {
+private fun CustomerCard(appointment: Appointment) {
     val ext = LocalExtended.current
     val customer = appointment.customer
     val phone = customer.phone?.takeIf { it.isNotBlank() }
@@ -351,11 +365,6 @@ private fun CustomerCard(model: AppModel, appointment: Appointment, showCustomer
                         if (mail != null) ContactLine(Icons.Outlined.Email, mail)
                     }
                     ContactActions(phone, mail)
-                }
-                if (showCustomer) {
-                    ViewCustomerButton {
-                        model.nav.push(Route.CustomerDetail(CustomerSummary(id = customer.id, shortId = customer.shortId, firstName = customer.firstName, lastName = customer.lastName, email = customer.email, phone = customer.phone)))
-                    }
                 }
             }
         }
@@ -383,22 +392,6 @@ private fun MeetingCard(link: String?) {
         } else {
             Text(Copy.agenda.meetingMissing, style = MaterialTheme.typography.bodySmall, color = ext.muted, modifier = Modifier.padding(top = 6.dp))
         }
-    }
-}
-
-/** «Ver cliente»: a soft brand button inside the customer card, as on the iPhone. */
-@Composable
-private fun ViewCustomerButton(onClick: () -> Unit) {
-    val ext = LocalExtended.current
-    val brand = MaterialTheme.colorScheme.primary
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(ext.brand.container)
-            .clickable(onClick = onClick).padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Outlined.AccountCircle, null, tint = brand, modifier = Modifier.size(20.dp))
-        Text(Copy.agenda.viewCustomer, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = brand, modifier = Modifier.padding(start = 10.dp).weight(1f))
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = ext.subtle, modifier = Modifier.size(20.dp))
     }
 }
 

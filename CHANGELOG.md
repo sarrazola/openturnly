@@ -58,6 +58,9 @@ All notable changes to OpenTurnly are documented here. The format follows
   calendar event or in the agenda, on the web and in the apps, instead of a zero.
 - A free appointment has nothing to charge in the apps: **Charge $ 0**, **Not charged** and the
   payment card are gone from it, and it doesn't count as left to charge.
+- **An appointment in the apps** no longer repeats the customer's phone, email and contact buttons:
+  **View customer**, under the name, opens the page that has them. Professionals, who can't open
+  it, keep them in the appointment.
 
 ### Fixed
 

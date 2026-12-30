@@ -4,10 +4,12 @@ import UIKit
 /// Everything about one appointment, and what can be done with it.
 ///
 /// Top to bottom: the header (customer, status, code, when, what, who, where),
-/// the customer's contact, notes, the payment, the booking answers, the details
-/// and a list of the secondary actions; the main actions sit in a bar pinned to
-/// the bottom. There is no route for a single appointment, so the screen starts
-/// from the agenda's copy and reloads the appointment's day after each change.
+/// notes, the payment, the booking answers, the details and a list of the
+/// secondary actions; the main actions sit in a bar pinned to the bottom. How to
+/// reach the customer is on their page, one tap from the header; professionals
+/// can't open it, so they get the contact here. There is no route for a single
+/// appointment, so the screen starts from the agenda's copy and reloads the
+/// appointment's day after each change.
 struct AppointmentDetailView: View {
     @Environment(Workspace.self) private var workspace
     @Environment(ToastCenter.self) private var toasts
@@ -21,6 +23,7 @@ struct AppointmentDetailView: View {
     @State private var charging = false
     @State private var depositing = false
     @State private var showingSale = false
+    @State private var showingCustomer = false
     @State private var editingNotes = false
     @State private var notes: String?
     @State private var notesLoaded = false
@@ -46,10 +49,11 @@ struct AppointmentDetailView: View {
                 if appointment.status == .pendingPayment {
                     NoticeBanner(text: L.Status.pendingPaymentHint, symbol: "clock.badge.exclamationmark")
                 }
-                customerCard
                 if isAdmin {
                     notesCard
                     if !AppointmentRules.isFree(appointment) { paymentCard }
+                } else {
+                    customerCard
                 }
                 if let answers = appointment.answers, !answers.isEmpty {
                     answersCard(answers)
@@ -76,6 +80,9 @@ struct AppointmentDetailView: View {
         .task { await loadNotes() }
         .navigationDestination(isPresented: $showingSale) {
             if let sale = appointment.sale { SaleDetailView(saleId: sale.id) }
+        }
+        .navigationDestination(isPresented: $showingCustomer) {
+            CustomerDetailView(customerId: appointment.customer.id, name: appointment.customer.fullName)
         }
         .sheet(isPresented: $rescheduling) {
             RescheduleView(appointment: appointment) { startsAt in
@@ -133,9 +140,26 @@ struct AppointmentDetailView: View {
                         .accessibilityLabel("\(L.Appointment.code) \(appointment.code)")
                         .accessibilityHint(L.Common.copy)
                     }
+                    if isAdmin {
+                        Button {
+                            showingCustomer = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(L.Appointment.viewCustomer)
+                                Image(systemName: "chevron.right").font(.caption2.weight(.bold))
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.brand)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 Spacer(minLength: 0)
             }
+            .contentShape(Rectangle())
+            .onTapGesture { if isAdmin { showingCustomer = true } }
             Divider()
             VStack(alignment: .leading, spacing: 10) {
                 headerRow("calendar", dayText)
@@ -170,6 +194,7 @@ struct AppointmentDetailView: View {
 
     // MARK: Customer
 
+    /// For professionals, who can't open the customer's page.
     private var customerCard: some View {
         let customer = appointment.customer
         let phone = Phone.format(customer.phone)
@@ -189,22 +214,6 @@ struct AppointmentDetailView: View {
                     }
                     .labelStyle(ContactLabelStyle())
                     ContactActions(phone: customer.phone, email: customer.email)
-                }
-                if isAdmin {
-                    NavigationLink(value: Route.customer(id: customer.id, name: customer.fullName)) {
-                        HStack {
-                            Image(systemName: "person.crop.circle")
-                            Text(L.Appointment.viewCustomer)
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Theme.subtle)
-                        }
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Theme.brand)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
-                        .background(Theme.brandSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
                 }
             }
             .card(padding: 14)
