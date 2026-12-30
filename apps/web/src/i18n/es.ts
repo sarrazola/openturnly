@@ -1153,7 +1153,7 @@ export const es = {
       toggle: "Google Calendar",
       toggleHint:
         "Muestra u oculta las horas ocupadas por los eventos de Google Calendar de tu equipo",
-      note: "Tiene algo a esta hora en su Google Calendar. Se cambia allá.",
+      note: "Tiene algo a esta hora en su Google Calendar y no se le puede agendar. Se cambia allá.",
     },
     block: {
       action: "Bloquear horario",

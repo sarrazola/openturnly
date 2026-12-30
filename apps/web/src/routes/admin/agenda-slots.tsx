@@ -3,6 +3,7 @@ import { CalendarPlus, Lock, Plus } from "lucide-react";
 import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { OutsideBusy } from "../../lib/api.ts";
+import { cn } from "../../lib/cn.ts";
 import { useBusinessContext } from "./business.tsx";
 
 /** A free half hour of the week and day views, or with no time, a day of the month. */
@@ -28,8 +29,8 @@ const contains = (rect: DOMRect, x: number, y: number) =>
  */
 function slotAt(root: HTMLElement, event: MouseEvent): Found | null {
   const target = event.target instanceof Element ? event.target : null;
-  // Someone's busy hours don't stop the others from being booked; an appointment or a block
-  // answers to the click itself.
+  // Someone's busy hours say whose they are, and may leave others free; an appointment or a
+  // block answers to the click itself.
   const card = target?.closest(".fc-event");
   const busyId = card?.querySelector<HTMLElement>("[data-busy]")?.dataset.busy;
   if (!busyId && (card || target?.closest("a, button"))) return null;
@@ -62,21 +63,24 @@ function slotAt(root: HTMLElement, event: MouseEvent): Found | null {
 
 /**
  * Makes the calendar's empty space clickable: the slot under the pointer lights up, and
- * clicking it offers what can be done there. Time that has passed does nothing. Everything
- * here is also behind the page's buttons, which is how the keyboard gets to it.
+ * clicking it offers what can be done there. Time that has passed does nothing, and time when
+ * everyone shown is busy in their own calendar only says so. Everything here is also behind the page's buttons, which is how the keyboard gets to it.
  */
 export function ClickableSlots({
   disabled,
   onAppointment,
   onBlock,
   busy = [],
+  people,
   children,
 }: {
   disabled: boolean;
   onAppointment: (slot: Slot) => void;
   onBlock: (slot: Slot) => void;
-  /** Hours taken in people's own calendars: clicking one also says whose it is. */
+  /** Hours taken in people's own calendars, shown or not: clicking one says whose it is. */
   busy?: OutsideBusy[];
+  /** Who could be booked from what's on screen; `null` is a business without professionals. */
+  people: (string | null)[];
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -97,8 +101,35 @@ export function ClickableSlots({
     return found;
   };
 
+  /** Whose busy hours are there, and whether someone else is free then. */
+  const lookAt = ({ slot, busyId }: Found) => {
+    const clicked = busyId ? busy.find((item) => busyKey(item) === busyId) : undefined;
+    const from = slot.time
+      ? zonedTimeToInstant(slot.date, parseTime(slot.time), business.timezone)
+      : null;
+    // The whole half hour; with only a part taken, the rest can still be booked.
+    const covering =
+      from === null
+        ? []
+        : busy.filter(
+            (item) =>
+              Date.parse(item.startsAt) <= from &&
+              Date.parse(item.endsAt) >= from + SLOT_MIN * 60_000,
+          );
+    const isFree = (person: string | null) =>
+      clicked?.resourceId !== person && !covering.some((item) => item.resourceId === person);
+    const bookable = people.some(isFree);
+    return {
+      bookable,
+      about:
+        clicked ??
+        (bookable ? undefined : covering.find((item) => people.includes(item.resourceId))),
+    };
+  };
+
   const shown = opened ?? hovered;
-  const about = opened?.busyId ? busy.find((item) => busyKey(item) === opened.busyId) : undefined;
+  const canBook = shown !== null && lookAt(shown).bookable;
+  const about = opened ? lookAt(opened).about : undefined;
   const timeOf = (iso: string) => instantToZoned(Date.parse(iso), business.timezone).time;
   const midnight = (date: string) => zonedTimeToInstant(date, 0, business.timezone);
   const allDay =
@@ -128,7 +159,7 @@ export function ClickableSlots({
       onClick={(event) => setOpened(usable(event))}
     >
       {children}
-      {shown && box && (
+      {shown && canBook && box && (
         <div
           aria-hidden
           className="pointer-events-none absolute z-[4] flex items-center gap-1 rounded-md border border-brand-300 bg-brand-50/70 px-1.5 text-[11px] font-medium text-brand-700 tabular-nums"
@@ -146,7 +177,7 @@ export function ClickableSlots({
       {opened && (
         <Popover anchor={opened.anchor} onClose={() => setOpened(null)}>
           {about && (
-            <div className="w-60 border-b border-zinc-100 px-4 py-3 text-[13px] text-zinc-500">
+            <div className="w-60 px-4 py-3 text-[13px] text-zinc-500">
               <p className="font-medium text-zinc-900">
                 {[t("agenda.busy.title"), about.resourceName].filter(Boolean).join(" · ")}
               </p>
@@ -158,28 +189,30 @@ export function ClickableSlots({
               <p className="mt-1">{t("agenda.busy.note")}</p>
             </div>
           )}
-          <div role="menu" className="min-w-48 p-1.5">
-            {(
-              [
-                [CalendarPlus, t("agenda.newAppointment"), onAppointment],
-                [Lock, t("agenda.block.action"), onBlock],
-              ] as const
-            ).map(([Icon, label, choose]) => (
-              <button
-                key={label}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setOpened(null);
-                  choose(opened.slot);
-                }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-zinc-700 outline-none hover:bg-zinc-100 focus-visible:bg-zinc-100"
-              >
-                <Icon className="size-4 text-zinc-400" aria-hidden />
-                {label}
-              </button>
-            ))}
-          </div>
+          {canBook && (
+            <div role="menu" className={cn("min-w-48 p-1.5", about && "border-t border-zinc-100")}>
+              {(
+                [
+                  [CalendarPlus, t("agenda.newAppointment"), onAppointment],
+                  [Lock, t("agenda.block.action"), onBlock],
+                ] as const
+              ).map(([Icon, label, choose]) => (
+                <button
+                  key={label}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpened(null);
+                    choose(opened.slot);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-zinc-700 outline-none hover:bg-zinc-100 focus-visible:bg-zinc-100"
+                >
+                  <Icon className="size-4 text-zinc-400" aria-hidden />
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </Popover>
       )}
     </div>

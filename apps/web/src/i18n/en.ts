@@ -1153,7 +1153,7 @@ export const en: Messages<typeof es> = {
       allDay: "All day",
       toggle: "Google Calendar",
       toggleHint: "Shows or hides the hours taken by your team's Google Calendar events",
-      note: "They have something at this time in their Google Calendar. It's changed there.",
+      note: "They have something at this time in their Google Calendar and can't be booked. It's changed there.",
     },
     block: {
       action: "Block time",

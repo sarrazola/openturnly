@@ -226,6 +226,8 @@ html.embedded body {
   --fc-non-business-color: color-mix(in srgb, var(--color-zinc-100) 45%, transparent);
   --fc-neutral-bg-color: var(--color-zinc-50);
   --fc-page-bg-color: var(--color-white);
+  /* Over an event that's focused, as after a click. */
+  --fc-event-selected-overlay-color: rgb(0 0 0 / 5%);
   font-size: 0.8125rem;
 }
 
@@ -264,9 +266,9 @@ html.embedded body {
   padding-right: 0.5rem;
 }
 
-/* Half-hour rows tall enough for one line; three quarters of an hour take two. */
+/* Half-hour rows tall enough for one line; three quarters of an hour take two, tightly. */
 .openturnly-calendar .fc .fc-timegrid-slot {
-  height: 1.75rem;
+  height: 1.4375rem;
 }
 
 /* Back to back, one ends before the next begins. */

@@ -158,7 +158,7 @@ export async function createTestApp(
     return self;
   };
 
-  return { app, db, client, auth };
+  return { app, db, config, client, auth };
 }
 
 export type TestApp = Awaited<ReturnType<typeof createTestApp>>;

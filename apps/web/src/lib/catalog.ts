@@ -273,14 +273,16 @@ export function useTimeBlocks(businessId: string, range: { from: string; to: str
 
 /**
  * The hours people have taken in their own Google calendars between two instants, and whether
- * anyone's count. The server reads them again every minute at most.
+ * anyone's count. Asked again every few seconds while the page is in sight, and on coming back to
+ * it, so what someone adds in Google shows up almost at once.
  */
 export function useOutsideBusy(businessId: string, range: { from: string; to: string } | null) {
   const { base, keys } = businessKeys(businessId);
   return useQuery({
     queryKey: [...keys.timeBlocks, "outside", range],
     enabled: range !== null,
-    refetchInterval: 60_000,
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: "always",
     queryFn: () =>
       api<{ available: boolean; busy: OutsideBusy[] }>(
         `${base}/time-blocks/outside?${new URLSearchParams({ from: range?.from ?? "", to: range?.to ?? "" })}`,

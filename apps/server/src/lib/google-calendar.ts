@@ -293,6 +293,16 @@ export type GoogleEventInput = {
   extendedProperties: ReturnType<typeof copyMark>;
 };
 
+/** An event as Google keeps it. A deleted one can still be asked for: it's `cancelled`. */
+export type GoogleEvent = {
+  id: string;
+  hangoutLink?: string;
+  status?: string;
+  start?: { dateTime?: string };
+  end?: { dateTime?: string };
+  attendees?: unknown[];
+};
+
 export type SendUpdates = "all" | "none";
 
 /** An event as far as whether it takes time goes: nothing about what it is or who's in it. */
@@ -377,8 +387,6 @@ export function createGoogleCalendarApi(config: Config) {
   const eventPath = (calendarId: string, eventId: string) =>
     `${calendarPath(calendarId)}/events/${encodeURIComponent(eventId)}`;
 
-  type EventResult = { id: string; hangoutLink?: string };
-
   return {
     async createCalendar(token: string, input: { summary: string; timeZone: string }) {
       const created = await call<{ id: string }>(token, "POST", "/calendars", { body: input });
@@ -398,17 +406,20 @@ export function createGoogleCalendarApi(config: Config) {
     },
 
     async getEvent(token: string, calendarId: string, eventId: string) {
-      return call<EventResult>(token, "GET", eventPath(calendarId, eventId));
+      return call<GoogleEvent>(token, "GET", eventPath(calendarId, eventId));
     },
 
-    /** A new event; with `meeting`, Google adds a Meet video call to it. */
+    /**
+     * A new event; with `meeting`, Google adds a Meet video call to it. With an `id` of our own,
+     * Google refuses a second one with the same (409), whoever sends it.
+     */
     async insertEvent(
       token: string,
       calendarId: string,
-      event: GoogleEventInput,
+      event: GoogleEventInput & { id?: string },
       { meeting, sendUpdates }: { meeting: boolean; sendUpdates: SendUpdates },
     ) {
-      return call<EventResult>(token, "POST", `${calendarPath(calendarId)}/events`, {
+      return call<GoogleEvent>(token, "POST", `${calendarPath(calendarId)}/events`, {
         body: meeting ? { ...event, conferenceData: meetingRequest() } : event,
         query: { sendUpdates, ...(meeting ? { conferenceDataVersion: "1" } : {}) },
       });
@@ -422,7 +433,7 @@ export function createGoogleCalendarApi(config: Config) {
       event: GoogleEventInput,
       { meeting, sendUpdates }: { meeting: boolean; sendUpdates: SendUpdates },
     ) {
-      return call<EventResult>(token, "PATCH", eventPath(calendarId, eventId), {
+      return call<GoogleEvent>(token, "PATCH", eventPath(calendarId, eventId), {
         body: meeting ? { ...event, conferenceData: meetingRequest() } : event,
         query: { sendUpdates, ...(meeting ? { conferenceDataVersion: "1" } : {}) },
       });
@@ -439,7 +450,7 @@ export function createGoogleCalendarApi(config: Config) {
 
     /** Takes an event to another of the person's calendars, call and guests included. */
     async moveEvent(token: string, calendarId: string, eventId: string, destination: string) {
-      return call<EventResult>(token, "POST", `${eventPath(calendarId, eventId)}/move`, {
+      return call<GoogleEvent>(token, "POST", `${eventPath(calendarId, eventId)}/move`, {
         query: { destination, sendUpdates: "none" },
       });
     },

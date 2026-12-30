@@ -111,15 +111,18 @@ export function AgendaPage() {
   const [period, setPeriod] = useState<Period>(() => periodPresets(todayIn(tz)).month);
   const [title, setTitle] = useState("");
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
-  const [resourceFilter, setResourceFilter] = useState("");
+  // What was picked in the filter, in the business it was picked in.
+  const [picked, setPicked] = useState<{ businessId: string; resourceId: string } | null>(null);
   const [locationFilter, setLocationFilter] = useState("");
   const [selected, setSelected] = useState<Appointment | null>(null);
   const [blocking, setBlocking] = useState<Partial<Slot> | null>(null);
   const [openBlock, setOpenBlock] = useState<TimeBlock | null>(null);
   const [showBusy, setShowBusy] = useState(() => localStorage.getItem(SHOW_BUSY_KEY) !== "off");
-  const [weekends, setWeekends] = useState(() => localStorage.getItem(WEEKENDS_KEY) !== "off");
+  const [weekends, setWeekends] = useState(() => localStorage.getItem(WEEKENDS_KEY) === "on");
   // The professional an owner or admin is, when they take appointments too.
   const ownId = isProfessional ? null : business.access.resourceId;
+  // Theirs first; everyone's, or someone else's, is a choice away.
+  const resourceFilter = picked?.businessId === business.id ? picked.resourceId : (ownId ?? "");
 
   const appointments = useAppointments(business.id, range);
   const blocks = useTimeBlocks(business.id, range);
@@ -244,6 +247,11 @@ export function AgendaPage() {
       ];
 
   const hasServices = (services.data?.length ?? 0) > 0;
+
+  // Whoever a new appointment could be with: the person on screen, or anyone of the team.
+  const onlyOne = isProfessional ? business.access.resourceId : resourceFilter;
+  const team = (professionals.data ?? []).filter((professional) => professional.active);
+  const bookable = onlyOne ? [onlyOne] : team.length > 0 ? team.map(({ id }) => id) : [null];
 
   return (
     <>
@@ -376,7 +384,9 @@ export function AgendaPage() {
               <Select
                 aria-label={t("agenda.filterProfessional")}
                 value={resourceFilter}
-                onChange={(event) => setResourceFilter(event.target.value)}
+                onChange={(event) =>
+                  setPicked({ businessId: business.id, resourceId: event.target.value })
+                }
                 className="w-56 [&_select]:h-8 [&_select]:text-[13px]"
               >
                 <option value="">{t("agenda.allProfessionals")}</option>
@@ -473,6 +483,7 @@ export function AgendaPage() {
               onAppointment={setCreating}
               onBlock={setBlocking}
               busy={outside.data?.busy}
+              people={bookable}
             >
               <div className="openturnly-calendar">
                 <FullCalendar
@@ -494,7 +505,6 @@ export function AgendaPage() {
                   height="auto"
                   allDaySlot={false}
                   nowIndicator
-                  expandRows
                   slotMinTime={slotMinTime}
                   slotMaxTime={slotMaxTime}
                   slotDuration="00:30:00"
@@ -516,7 +526,7 @@ export function AgendaPage() {
                   datesSet={onDatesSet}
                   eventClick={(info: EventClickArg) => {
                     const { appointment, block, busy } = info.event.extendedProps;
-                    // Others can still be booked then: the slot behind it answers instead.
+                    // Whose it is, and whether others are free then, is for the slot behind it.
                     if (busy) return;
                     if (block) setOpenBlock(block as TimeBlock);
                     else setSelected(appointment as Appointment);
@@ -563,6 +573,8 @@ function EventCard({ info, logoUrl }: { info: EventContentArg; logoUrl: string |
   const minutes = ((info.event.end?.getTime() ?? 0) - (info.event.start?.getTime() ?? 0)) / 60_000;
   // Half an hour or less has room for one line.
   const short = minutes <= 30;
+  // Under an hour, two lines fit with nothing to spare.
+  const tight = minutes < 60;
   if (busy && info.view.type === "dayGridMonth") {
     return (
       <span
@@ -583,7 +595,9 @@ function EventCard({ info, logoUrl }: { info: EventContentArg; logoUrl: string |
         data-busy={info.event.id}
         className={cn(
           "flex h-full min-w-0 gap-1.5 overflow-hidden px-2 text-[11px] text-zinc-600",
-          short ? "items-center leading-none" : "items-start py-1 leading-snug",
+          short
+            ? "items-center leading-none"
+            : cn("items-start leading-tight", tight ? "py-px" : "py-1"),
         )}
       >
         <GoogleLogo className={cn("size-3.5 shrink-0", !short && "mt-px")} />
@@ -607,7 +621,12 @@ function EventCard({ info, logoUrl }: { info: EventContentArg; logoUrl: string |
   }
   if (block) {
     return (
-      <div className="flex h-full min-w-0 items-start gap-1.5 overflow-hidden px-2 py-1 text-[11px] leading-snug text-zinc-600">
+      <div
+        className={cn(
+          "flex h-full min-w-0 items-start gap-1.5 overflow-hidden px-2 text-[11px] leading-tight text-zinc-600",
+          tight ? "py-px" : "py-1",
+        )}
+      >
         <Lock className="mt-0.5 size-3 shrink-0" aria-hidden />
         <span className="min-w-0">
           <span className="block truncate font-medium text-zinc-700">{info.event.title}</span>
@@ -643,7 +662,12 @@ function EventCard({ info, logoUrl }: { info: EventContentArg; logoUrl: string |
     );
   }
   return (
-    <div className="flex h-full min-w-0 items-start gap-1.5 overflow-hidden px-1.5 py-1 leading-tight">
+    <div
+      className={cn(
+        "flex h-full min-w-0 items-start gap-1.5 overflow-hidden px-1.5 leading-tight",
+        tight ? "py-px" : "py-1",
+      )}
+    >
       {logo("size-4")}
       <span className="flex min-w-0 flex-col">
         <span className={cn("truncate text-xs font-semibold text-zinc-900", noShow)}>

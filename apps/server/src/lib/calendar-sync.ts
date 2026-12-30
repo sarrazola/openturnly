@@ -43,12 +43,14 @@ import {
   createGoogleCalendarApi,
   type GoogleBusyEvent,
   GoogleError,
+  type GoogleEvent,
   type GoogleEventInput,
   type GoogleKeptCopy,
   type GrantedTokens,
   PRIMARY_CALENDAR,
   refreshAccessToken,
   revokeToken,
+  type SendUpdates,
 } from "./google-calendar.ts";
 import { decryptSecret, encryptSecret } from "./secrets.ts";
 
@@ -86,8 +88,10 @@ const INLINE_BACKFILL = 10;
 const BACKFILL_PAST_MS = 24 * 60 * 60_000;
 /** Copies written or removed at once when a whole calendar changes. */
 const PARALLEL = 5;
+/** Ids tried for an event whose own was used by one since deleted, before Google picks one. */
+const EVENT_ID_TURNS = 5;
 /** Busy times are read again after this long; a booking always reads them again. */
-const BUSY_TTL_MS = 60_000;
+const BUSY_TTL_MS = 10_000;
 /** How old they can be to stand in when Google doesn't answer. */
 const BUSY_STALE_MS = 15 * 60_000;
 /** People and periods whose busy times are kept in memory at once. */
@@ -421,6 +425,51 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
 
   // --- Writing one copy ------------------------------------------------------------------
 
+  const working = new Map<string, Promise<void>>();
+
+  /** One at a time per appointment or block: a change waits for the sweep to finish with it. */
+  const oneAtATime = async (id: string, work: () => Promise<void>) => {
+    const turn = (working.get(id) ?? Promise.resolve()).catch(() => {}).then(work);
+    working.set(id, turn);
+    try {
+      await turn;
+    } finally {
+      if (working.get(id) === turn) working.delete(id);
+    }
+  };
+
+  /** A copy's id in Google, always the same one: characters 0-9 and a-v are the ones it takes. */
+  const eventIdOf = (copyId: string, turn: number) =>
+    createHash("sha256").update(`${copyId}:${turn}`).digest("hex");
+
+  /**
+   * Writes a copy's event only once, even when another server is at it too or Google took it
+   * before but its answer never came: then `found` says it was already there, as it is.
+   */
+  const insertOnce = async (
+    token: string,
+    calendarId: string,
+    copyId: string,
+    event: GoogleEventInput,
+    options: { meeting: boolean; sendUpdates: SendUpdates },
+  ): Promise<{ event: GoogleEvent; found: boolean }> => {
+    for (let turn = 0; turn < EVENT_ID_TURNS; turn++) {
+      const id = eventIdOf(copyId, turn);
+      try {
+        return {
+          event: await api.insertEvent(token, calendarId, { ...event, id }, options),
+          found: false,
+        };
+      } catch (error) {
+        if (!(error instanceof GoogleError && error.status === 409)) throw error;
+      }
+      const current = await api.getEvent(token, calendarId, id);
+      if (current.status !== "cancelled") return { event: current, found: true };
+      // Deleted in Google: its id can't be used again.
+    }
+    return { event: await api.insertEvent(token, calendarId, event, options), found: false };
+  };
+
   const loadContext = async (appointmentId: string): Promise<Context | null> => {
     const [row] = await db
       .select({
@@ -511,7 +560,7 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       await settle(row, {});
       return;
     }
-    let result: { id: string; hangoutLink?: string } | null = null;
+    let result: GoogleEvent | null = null;
     if (row.externalEventId) {
       try {
         result = await api.patchEvent(token, calendarId, row.externalEventId, event, {
@@ -526,12 +575,13 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
     }
     if (!result) {
       const insert = () =>
-        api.insertEvent(token, calendarId, event, {
+        insertOnce(token, calendarId, row.id, event, {
           meeting,
           sendUpdates: withGuest ? "all" : "none",
         });
+      let written: Awaited<ReturnType<typeof insert>>;
       try {
-        result = await insert();
+        written = await insert();
       } catch (error) {
         // The main calendar can't be gone, and there's no making another one.
         if (!(error instanceof GoogleError && error.gone) || calendarId === PRIMARY_CALENDAR) {
@@ -539,7 +589,25 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
         }
         await forgetCalendar(watcher.target);
         calendarId = await ensureCalendar(watcher, context.business, token);
-        result = await insert();
+        written = await insert();
+      }
+      result = written.event;
+      if (written.found) {
+        forgetBusy(watcher.connection.id);
+        await keepLink(context, hosting, result);
+        // What it says may be older or newer than what's here: the next sweep, with everything
+        // read again, brings it up to date. The customer hears about it only if its time changed.
+        const { start, end } = result;
+        await settle(row, {
+          externalEventId: result.id,
+          syncedHash:
+            start?.dateTime && end?.dateTime
+              ? `${new Date(start.dateTime).toISOString()}|${new Date(end.dateTime).toISOString()}|`
+              : null,
+          withGuest: Boolean(result.attendees?.length),
+          dueAt: new Date(),
+        });
+        return;
       }
     }
 
@@ -574,7 +642,10 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
   };
 
   /** Brings every pending copy of one appointment up to date, the call's copy first. */
-  const syncAppointment = async (appointmentId: string, onlyDue: boolean, now = Date.now()) => {
+  const syncAppointment = (appointmentId: string, onlyDue: boolean, now = Date.now()) =>
+    oneAtATime(appointmentId, () => syncCopies(appointmentId, onlyDue, now));
+
+  const syncCopies = async (appointmentId: string, onlyDue: boolean, now: number) => {
     const context = await loadContext(appointmentId);
     if (!context) return;
     const rows = await db
@@ -665,12 +736,12 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
         extendedProperties: copyMark(business.id, block.id),
       };
       const insert = async () =>
-        api.insertEvent(token, await ensureCalendar(watcher, business, token), event, {
+        insertOnce(token, await ensureCalendar(watcher, business, token), row.id, event, {
           meeting: false,
           sendUpdates: "none",
         });
       try {
-        externalEventId = (await insert()).id;
+        externalEventId = (await insert()).event.id;
       } catch (error) {
         if (
           !(error instanceof GoogleError && error.gone) ||
@@ -679,7 +750,7 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
           throw error;
         }
         await forgetCalendar(watcher.target);
-        externalEventId = (await insert()).id;
+        externalEventId = (await insert()).event.id;
       }
     }
     await db
@@ -703,7 +774,10 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
   };
 
   /** Writes or removes a block's copies that are due, and forgets a removed block without any. */
-  const syncBlock = async (blockId: string, now = Date.now()) => {
+  const syncBlock = (blockId: string, now = Date.now()) =>
+    oneAtATime(blockId, () => syncBlockCopies(blockId, now));
+
+  const syncBlockCopies = async (blockId: string, now: number) => {
     const context = await loadBlock(blockId);
     if (!context) return;
     const rows = await db
@@ -1202,7 +1276,8 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
     async appointmentChanged(appointmentId: string): Promise<{ meetingUrl: string | null }> {
       if (google) {
         try {
-          if (await plan(appointmentId)) await syncAppointment(appointmentId, true);
+          // All of them, due or not: the sweep may have just written them as they were before.
+          if (await plan(appointmentId)) await syncAppointment(appointmentId, false);
         } catch (error) {
           console.error("calendar: could not sync an appointment", appointmentId, error);
         }

@@ -15,15 +15,15 @@ All notable changes to OpenTurnly are documented here. The format follows
 - **Busy hours in the calendar**: the hours people have taken in their main Google calendar show
   greyed, with whose they are and never what they're for. Owners and admins see everyone's;
   professionals, their own. They carry Google's logo, and appointments the business's. A button
-  hides them.
+  hides them. Clicking one offers an appointment only when someone else on screen is free.
 - **What Google Calendar events say**: in **Settings → Integrations**, choose which details and
   which answers to your questions go in the event's description, and what each is called.
 - **Your questions when you book**: **New appointment** in the agenda asks the booking form's
   extra questions too, all optional there. AI agents with an admin key can answer them as well.
 - **Longer answers**: an answer to your booking questions can have 5,000 characters instead of
   1,000. What an AI agent writes beyond that is cut instead of refusing the booking.
-- **Weekends**: a button hides Saturday and Sunday from the week and the month, remembered in
-  each browser.
+- **Weekends**: the week and the month show Monday to Friday; a button adds Saturday and Sunday,
+  remembered in each browser.
 - **Example text for your questions**: each extra question on the booking form can carry a hint
   of what to answer. Customers see it greyed in the empty field, and AI agents get it with the
   question.
@@ -40,6 +40,10 @@ All notable changes to OpenTurnly are documented here. The format follows
 
 ### Changed
 
+- The agenda opens on **My calendar** for owners and admins who take appointments. Everyone's, or
+  someone else's, is in the same filter.
+- What someone adds to their main Google calendar shows in the agenda within seconds, and right
+  away on coming back to its tab, instead of after a minute or two.
 - **Professionals can cancel their own appointments** and mark or undo **No-show** on them, on the
   web and in the apps. Once an appointment is charged, only an owner or admin can cancel it.
 - **Customers** lists the newest first, on the web and in the apps, instead of from A to Z. On
@@ -70,6 +74,8 @@ All notable changes to OpenTurnly are documented here. The format follows
 
 ### Fixed
 
+- An appointment could be written twice in Google Calendar, and its customer invited twice, when
+  Google took it but answered late, or when a booking met the retries.
 - Connecting a main Google calendar again, after disconnecting and keeping the appointments
   there, wrote them twice, and the old copies kept their hours taken. Now they're found and
   followed again, and those cancelled in between are taken out. Copies left before this version
