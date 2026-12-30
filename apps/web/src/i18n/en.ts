@@ -220,6 +220,26 @@ export const en: Messages<typeof es> = {
     testSent: "WhatsApp accepted the message",
     testFailed: "Couldn't send the test",
   },
+  eventDetails: {
+    title: "Google Calendar events",
+    hint: "This is each appointment's description, in the whole team's calendars. Click a name to change it.",
+    choose: "Choose details",
+    rename: "Rename {{name}}",
+    empty: "The event has no description.",
+    guest: "In online services, the invited customer reads this description too.",
+    when: {
+      question: "Your question",
+      location: "In person",
+      meeting: "Team's copies",
+      price: "If it has one",
+      agenda: "Team only",
+    },
+    samples: {
+      service: "Online meeting",
+      location: "123 Main St",
+      answer: "The customer's answer",
+    },
+  },
   integrations: {
     title: "Connect AI (MCP)",
     subtitle:
@@ -880,7 +900,7 @@ export const en: Messages<typeof es> = {
     settings: {
       tabs: {
         title: "Everything about your business",
-        body: "General: details, region and users. Booking page: images, colors and the form. Integrations (MCP): AI assistants. Workflows: automatic notices to your customers and other systems.",
+        body: "General: details, region and users. Booking page: images, colors and the form. Integrations: AI assistants. Workflows: automatic notices to your customers and other systems.",
       },
     },
   },
@@ -943,6 +963,7 @@ export const en: Messages<typeof es> = {
     reconnect: "Connect again",
     reconnectHint:
       "Google stopped accepting the access. Connect it again to keep getting your appointments.",
+    eventDetails: "Choose what events say",
     connectedAs: "Connected as {{email}}",
     status: { connected: "Connected", disconnected: "No access" },
     toggle: "Send {{name}}'s appointments",
@@ -1002,7 +1023,7 @@ export const en: Messages<typeof es> = {
       general: "General",
       page: "Booking page",
       payments: "Payments",
-      integrations: "Integrations (MCP)",
+      integrations: "Integrations",
     },
     imagesTitle: "Images",
     searchTimezone: "Search a city, a country or GMT-5…",

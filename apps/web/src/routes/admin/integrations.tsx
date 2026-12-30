@@ -19,14 +19,25 @@ import {
 } from "../../lib/forms.ts";
 import { formatDate } from "../../lib/locale.ts";
 import { useBusinessContext } from "./business.tsx";
+import { EventDetailsCard } from "./event-details.tsx";
 
 /** The business's MCP server: AI agents connect here with one of its keys. */
 function mcpUrl(slug: string) {
   return `${window.location.origin}/${slug}/mcp`;
 }
 
-/** Settings → Integrations: connect AI agents (WhatsApp bots, Claude…) through MCP. */
+/** Settings → Integrations: AI agents through MCP, and what goes to Google Calendar. */
 export function IntegrationsTab() {
+  return (
+    <div className="space-y-8">
+      <AgentKeys />
+      <EventDetailsCard />
+    </div>
+  );
+}
+
+/** Connect AI agents (WhatsApp bots, Claude…) through MCP, each with its own key. */
+function AgentKeys() {
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? "es";
   const { business } = useBusinessContext();

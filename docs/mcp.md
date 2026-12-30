@@ -6,7 +6,7 @@ bot, Claude, an automation, or any other MCP client.
 
 ## Connect
 
-1. In the business, open **Settings → Integrations (MCP)** and create a key:
+1. In the business, open **Settings → Integrations** and create a key:
    - **Booking agent**, for bots that talk to customers.
    - **Administration**, for the business's own assistant.
 2. Copy the key: it is shown only once.

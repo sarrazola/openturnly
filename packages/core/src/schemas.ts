@@ -326,6 +326,70 @@ export const DEFAULT_BOOKING_FORM: BookingForm = {
   questions: [],
 };
 
+/** What the event of an appointment says in people's connected calendars, in this order. */
+export const EVENT_DETAILS = [
+  "business",
+  "customer",
+  "phone",
+  "email",
+  "service",
+  "professional",
+  "location",
+  "meeting",
+  "price",
+  "code",
+  "agenda",
+] as const;
+export type EventDetail = (typeof EVENT_DETAILS)[number];
+/** The answers to the booking form's questions follow, each under its own key. */
+export const questionDetail = (questionId: string) => `question:${questionId}`;
+
+/** The name each detail goes by unless the business gives it another. */
+export const EVENT_DETAIL_LABELS: Record<"es" | "en", Record<EventDetail, string>> = {
+  es: {
+    business: "Negocio",
+    customer: "Cliente",
+    phone: "Teléfono",
+    email: "Correo",
+    service: "Servicio",
+    professional: "Profesional",
+    location: "Lugar",
+    meeting: "Videollamada",
+    price: "Precio",
+    code: "Código de reserva",
+    agenda: "Agenda",
+  },
+  en: {
+    business: "Business",
+    customer: "Customer",
+    phone: "Phone",
+    email: "Email",
+    service: "Service",
+    professional: "Professional",
+    location: "Location",
+    meeting: "Video call",
+    price: "Price",
+    code: "Booking code",
+    agenda: "Agenda",
+  },
+};
+
+const eventDetailKey = z.union([
+  z.enum(EVENT_DETAILS),
+  z.string().regex(/^question:[a-z0-9-]{1,40}$/),
+]);
+
+/**
+ * What a business changes of its events' description: the details left out and the ones with
+ * another name. Everything else shows as usual, so a new question is there from the start.
+ */
+export const eventDetailsSchema = z.object({
+  hidden: z.array(eventDetailKey).max(60),
+  labels: z.record(eventDetailKey, z.string().trim().min(1).max(80)),
+});
+export type EventDetails = z.infer<typeof eventDetailsSchema>;
+export const DEFAULT_EVENT_DETAILS: EventDetails = { hidden: [], labels: {} };
+
 export const businessUpdateSchema = businessCreateSchema.partial().extend({
   description: optionalText(1000),
   phone: optionalText(40),
@@ -364,6 +428,7 @@ export const businessUpdateSchema = businessCreateSchema.partial().extend({
   brandColor: hexColor.nullable().optional(),
   pageTheme: z.enum(PAGE_THEMES).optional(),
   bookingForm: bookingFormSchema.optional(),
+  eventDetails: eventDetailsSchema.optional(),
 });
 export type BusinessUpdateInput = z.infer<typeof businessUpdateSchema>;
 

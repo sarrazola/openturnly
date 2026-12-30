@@ -52,7 +52,7 @@ features than they need. OpenTurnly aims to be the free, simple alternative that
 5. You **give access** to each business's people: admins run the business, professionals
    see their own calendar. Each business has its own sign-in page at `your-domain/<slug>/login`.
 6. Optionally, a business connects **AI agents** at `your-domain/<slug>/mcp` with access keys
-   from Settings → Integrations (MCP), see [docs/mcp.md](docs/mcp.md). It can also set up
+   from Settings → Integrations, see [docs/mcp.md](docs/mcp.md). It can also set up
    **workflows** that send appointment data to other tools when something happens, before
    it or after it, see [docs/workflows.md](docs/workflows.md).
 

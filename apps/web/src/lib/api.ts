@@ -5,6 +5,7 @@ import type {
   BookingAnswer,
   BookingForm,
   CommissionType,
+  EventDetails,
   Gender,
   GiftCardKind,
   MoneyMethod,
@@ -108,6 +109,8 @@ export type Business = {
   brandColor: string | null;
   pageTheme: PageTheme;
   bookingForm: BookingForm;
+  /** What the events in people's calendars leave out or call by another name. */
+  eventDetails: EventDetails;
   /** Made-up data to try OpenTurnly with (see "Try a sample"). */
   sample: boolean;
   access: BusinessAccess;

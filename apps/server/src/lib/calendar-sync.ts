@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
 import {
   addDays,
+  EVENT_DETAIL_LABELS,
+  EVENT_DETAILS,
+  type EventDetail,
   formatPhone,
   formatPrice,
   type Interval,
+  questionDetail,
   zonedTimeToInstant,
 } from "@openturnly/core";
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, ne } from "drizzle-orm";
@@ -89,36 +93,8 @@ const DAY_MS = 24 * 60 * 60_000;
 const TOKEN_MARGIN_MS = 2 * 60_000;
 
 const TEXT = {
-  es: {
-    customer: "Cliente",
-    phone: "Teléfono",
-    email: "Correo",
-    service: "Servicio",
-    professional: "Profesional",
-    location: "Lugar",
-    meeting: "Videollamada",
-    meetingPending: "Videollamada: el enlace llega en un momento",
-    price: "Precio",
-    code: "Código de reserva",
-    agenda: "Agenda",
-    business: "Negocio",
-    blocked: "Bloqueado",
-  },
-  en: {
-    customer: "Customer",
-    phone: "Phone",
-    email: "Email",
-    service: "Service",
-    professional: "Professional",
-    location: "Location",
-    meeting: "Video call",
-    meetingPending: "Video call: the link is on its way",
-    price: "Price",
-    code: "Booking code",
-    agenda: "Agenda",
-    business: "Business",
-    blocked: "Blocked",
-  },
+  es: { meetingPending: "el enlace llega en un momento", blocked: "Bloqueado" },
+  en: { meetingPending: "the link is on its way", blocked: "Blocked" },
 } as const;
 
 /** How a person whose calendar is connected works in the business. */
@@ -357,7 +333,7 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
     hosted: boolean,
   ): GoogleEventInput => {
     const { appointment, business, customer, location } = context;
-    const text = TEXT[business.locale === "en" ? "en" : "es"];
+    const locale = business.locale === "en" ? "en" : "es";
     const name = `${customer.firstName} ${customer.lastName}`.trim();
     const someoneElses =
       appointment.resourceName && appointment.resourceId !== watcher.resourceId
@@ -370,35 +346,36 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
       .filter(Boolean)
       .join(", ");
     const online = appointment.mode === "online";
-    // The call's own copy shows the call itself; the others carry its link.
-    const where = online
-      ? hosting
-        ? null
-        : appointment.meetingUrl
-          ? `${text.meeting}: ${appointment.meetingUrl}`
-          : hosted
-            ? text.meetingPending
-            : null
-      : place
-        ? `${text.location}: ${place}`
-        : null;
-    const lines = [
+    const { hidden, labels } = business.eventDetails;
+    const details: Record<EventDetail, string | null | undefined> = {
       // In the main calendar, nothing else says which business it's from.
-      watcher.connection.access === "primary" ? `${text.business}: ${business.name}` : null,
-      `${text.customer}: ${name}`,
-      customer.phone ? `${text.phone}: ${formatPhone(customer.phone)}` : null,
-      customer.email ? `${text.email}: ${customer.email}` : null,
-      `${text.service}: ${appointment.serviceName}`,
-      appointment.resourceName ? `${text.professional}: ${appointment.resourceName}` : null,
-      where,
+      business: watcher.connection.access === "primary" ? business.name : null,
+      customer: name,
+      phone: customer.phone && formatPhone(customer.phone),
+      email: customer.email,
+      service: appointment.serviceName,
+      professional: appointment.resourceName,
+      location: online ? null : place,
+      // The call's own copy shows the call itself; the others carry its link.
+      meeting:
+        online && !hosting
+          ? (appointment.meetingUrl ?? (hosted ? TEXT[locale].meetingPending : null))
+          : null,
       // Nothing about money on a free service.
-      appointment.priceAmount
-        ? `${text.price}: ${formatPrice(appointment.priceAmount - appointment.discountAmount, business.currency)}`
+      price: appointment.priceAmount
+        ? formatPrice(appointment.priceAmount - appointment.discountAmount, business.currency)
         : null,
-      `${text.code}: ${appointment.code}`,
-      ...appointment.answers.map((answer) => `${answer.label}: ${answer.value}`),
+      code: appointment.code,
       // The customer sees what the copy they're invited to says: nothing of the admin's.
-      hosting ? null : `${text.agenda}: ${config.appUrl}/admin/${business.shortId}`,
+      agenda: hosting ? null : `${config.appUrl}/admin/${business.shortId}`,
+    };
+    const line = (key: string, label: string, value: string | null | undefined) =>
+      value && !hidden.includes(key) ? `${labels[key] ?? label}: ${value}` : null;
+    const detail = (key: EventDetail) => line(key, EVENT_DETAIL_LABELS[locale][key], details[key]);
+    const lines = [
+      ...EVENT_DETAILS.filter((key) => key !== "agenda").map(detail),
+      ...appointment.answers.map(({ id, label, value }) => line(questionDetail(id), label, value)),
+      detail("agenda"),
     ];
     // A main calendar mixes businesses, and the customer invited knows it by its name; the
     // calendar of one business already says which it is.
@@ -1339,6 +1316,49 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
           console.error("calendar: could not rename a calendar", watcher.target.id, error);
         }
       }
+    },
+
+    /** Whether the business's appointments go to anyone's calendar, and to a main one. */
+    async usedBy(businessId: string) {
+      const watchers = google ? await watchersOf(businessId) : [];
+      const connected = watchers.filter(
+        ({ connection, role }) => connection.status === "connected" && role !== null,
+      );
+      return {
+        connected: connected.length > 0,
+        main: connected.some(({ connection }) => connection.access === "primary"),
+      };
+    },
+
+    /**
+     * The business changed what its events say: the ones to come are written again, the first
+     * right away and the rest in `sweep()`. Nobody invited hears about it from Google.
+     */
+    async detailsChanged(businessId: string) {
+      if (!google) return;
+      const upcoming = await db
+        .select({ id: appointments.id })
+        .from(appointments)
+        .where(and(eq(appointments.businessId, businessId), gt(appointments.endsAt, new Date())))
+        .orderBy(asc(appointments.startsAt));
+      if (upcoming.length === 0) return;
+      const due = await db
+        .update(calendarEvents)
+        .set({ dueAt: new Date(), attempts: 0 })
+        .where(
+          inArray(
+            calendarEvents.appointmentId,
+            upcoming.map(({ id }) => id),
+          ),
+        )
+        .returning({ appointmentId: calendarEvents.appointmentId });
+      const copied = new Set(due.map(({ appointmentId }) => appointmentId));
+      const first = upcoming.filter(({ id }) => copied.has(id)).slice(0, INLINE_BACKFILL);
+      await inBatches(first, ({ id }) =>
+        syncAppointment(id, true).catch((error) =>
+          console.error("calendar: could not rewrite an event", id, error),
+        ),
+      );
     },
 
     /**

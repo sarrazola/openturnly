@@ -16,6 +16,8 @@ All notable changes to OpenTurnly are documented here. The format follows
   greyed, with whose they are and never what they're for. Owners and admins see everyone's;
   professionals, their own. They carry Google's logo, and appointments the business's. A button
   hides them.
+- **What Google Calendar events say**: in **Settings → Integrations**, choose which details and
+  which answers to your questions go in the event's description, and what each is called.
 - **Weekends**: a button hides Saturday and Sunday from the week and the month, remembered in
   each browser.
 - **Example text for your questions**: each extra question on the booking form can carry a hint

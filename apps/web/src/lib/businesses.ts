@@ -116,6 +116,14 @@ export function useProtection(id: string, enabled: boolean) {
   });
 }
 
+/** Whether the business's appointments go to anyone's calendar, and to a main one. */
+export function useBusinessCalendars(id: string) {
+  return useQuery({
+    queryKey: [...keys.one(id), "calendars"],
+    queryFn: () => api<{ connected: boolean; main: boolean }>(`/api/businesses/${id}/calendars`),
+  });
+}
+
 export function useApiKeys(id: string) {
   return useQuery({
     queryKey: [...keys.one(id), "api-keys"],

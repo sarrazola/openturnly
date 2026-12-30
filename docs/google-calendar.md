@@ -30,6 +30,10 @@ aren't brought back.
   the business and the customer. Its description has the
   customer's phone and email, the service, the professional, where it is, the price, the booking
   code, the answers to the booking form's questions and a link to the agenda.
+- Owners and admins choose what that description says in **Settings → Integrations**: each
+  detail, and each question of the booking form, can be left out or given another name. It's per
+  business and the same for everyone's calendar. Upcoming events are written again without Google
+  emailing the customer.
 - New, moved and cancelled appointments are written while the change is made. When Google
   doesn't answer, the event is tried again a minute later, then with growing waits.
 - [Blocked hours](#blocked-hours) are copied like appointments, to the calendar of whoever

@@ -46,7 +46,11 @@ export function useDropdownPosition(
     place();
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
+    // Something else on the page can push the trigger: a save bar that shows up, for example.
+    const layout = new ResizeObserver(place);
+    layout.observe(document.body);
     return () => {
+      layout.disconnect();
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };

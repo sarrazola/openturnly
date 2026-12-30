@@ -169,6 +169,9 @@ export function businessRoutes({ db, config, auth, guard, calendar }: Deps) {
           return updated;
         });
         if (business.name !== current.name) await calendar.businessRenamed(business.id);
+        if (JSON.stringify(business.eventDetails) !== JSON.stringify(current.eventDetails)) {
+          await calendar.detailsChanged(business.id);
+        }
         return c.json({ business: await adminViewOf(db, business, access) });
       })
 
@@ -180,6 +183,12 @@ export function businessRoutes({ db, config, auth, guard, calendar }: Deps) {
           .returning({ id: businesses.id });
         if (deleted.length === 0) throw apiError(404, "business_not_found");
         return c.body(null, 204);
+      })
+
+      /** Whether appointments go to anyone's calendar, and if so whether to a main one. */
+      .get("/:id/calendars", async (c) => {
+        const business = await findManagedBusiness(db, requireUser(c), c.req.param("id"));
+        return c.json(await calendar.usedBy(business.id));
       })
 
       // --- Who can work in this business (instance owner and its admins) ----

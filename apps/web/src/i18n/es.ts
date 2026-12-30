@@ -218,6 +218,26 @@ export const es = {
     testSent: "WhatsApp aceptó el mensaje",
     testFailed: "No se pudo enviar la prueba",
   },
+  eventDetails: {
+    title: "Eventos de Google Calendar",
+    hint: "Así queda la descripción de cada cita, en los calendarios de todo el equipo. Toca un nombre para cambiarlo.",
+    choose: "Elegir campos",
+    rename: "Cambiar el nombre de {{name}}",
+    empty: "El evento queda sin descripción.",
+    guest: "En los servicios en línea, el cliente invitado también lee esta descripción.",
+    when: {
+      question: "Tu pregunta",
+      location: "Presencial",
+      meeting: "Copias del equipo",
+      price: "Si tiene precio",
+      agenda: "Solo el equipo",
+    },
+    samples: {
+      service: "Reunión virtual",
+      location: "Calle 10 # 40-20",
+      answer: "La respuesta del cliente",
+    },
+  },
   integrations: {
     title: "Conectar con IA (MCP)",
     subtitle:
@@ -879,7 +899,7 @@ export const es = {
     settings: {
       tabs: {
         title: "Todo sobre tu negocio",
-        body: "General: datos, región y usuarios. Página de reservas: imágenes, colores y el formulario. Integraciones (MCP): asistentes de IA. Flujos: avisos automáticos a tus clientes y a otros sistemas.",
+        body: "General: datos, región y usuarios. Página de reservas: imágenes, colores y el formulario. Integraciones: asistentes de IA. Flujos: avisos automáticos a tus clientes y a otros sistemas.",
       },
     },
   },
@@ -921,6 +941,7 @@ export const es = {
     bookedThrough: "Enlace",
   },
   calendarSync: {
+    eventDetails: "Elegir qué dicen los eventos",
     title: "Google Calendar",
     description: {
       separate:
@@ -1001,7 +1022,7 @@ export const es = {
     title: "Configuración",
     tabs: {
       automations: "Flujos",
-      integrations: "Integraciones (MCP)",
+      integrations: "Integraciones",
       general: "General",
       page: "Página de reservas",
       payments: "Pagos",

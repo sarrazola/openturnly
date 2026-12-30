@@ -105,7 +105,7 @@ it. The browser remembers which page was used, so signing out returns there.
 
 Each business has an MCP server at `/<slug>/mcp` (Streamable HTTP, stateless, official SDK
 v2; `src/routes/mcp.ts`). Requests need an access key of that business
-(`Authorization: Bearer ot_…`), created in Settings → Integrations (MCP); only its SHA-256 hash
+(`Authorization: Bearer ot_…`), created in Settings → Integrations; only its SHA-256 hash
 is stored (`api_keys`). The key's kind picks the tools (`src/mcp/`):
 
 - `agent`, for bots that talk to customers: business info, services, professionals, free

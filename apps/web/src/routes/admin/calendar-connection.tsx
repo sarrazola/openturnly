@@ -1,7 +1,7 @@
 import { CalendarCheck, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { Checklist } from "../../components/checklist.tsx";
 import { Modal, SettingsCard, Switch, Toggle } from "../../components/controls.tsx";
 import { toast } from "../../components/toast.tsx";
@@ -339,6 +339,15 @@ function BusinessRow({
           label={t("calendarSync.blocksTimes")}
           description={t("calendarSync.blocksTimesHint")}
         />
+      )}
+
+      {place.enabled && place.role !== "professional" && (
+        <Link
+          to={`/admin/businesses/${place.id}/settings?tab=integrations`}
+          className="inline-block text-[13px] font-medium text-brand-700 hover:underline"
+        >
+          {t("calendarSync.eventDetails")}
+        </Link>
       )}
     </li>
   );

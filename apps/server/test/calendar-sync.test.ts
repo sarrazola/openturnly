@@ -656,6 +656,101 @@ async function mainCalendarShop(access: "separate" | "primary" = "primary") {
 }
 
 describe("the main calendar", () => {
+  it("says what the business chose, with its names, in the events to come too", async () => {
+    const { app, owner, google, base, date, online, pablo } = await mainCalendarShop();
+    expect((await owner.get(`${base}/calendars`)).body).toEqual({ connected: false, main: false });
+    await connect(owner, "code-owner");
+    expect((await owner.get(`${base}/calendars`)).body).toEqual({ connected: true, main: true });
+    await owner.patch(base, {
+      bookingForm: {
+        phone: "required",
+        email: "optional",
+        questions: [
+          { id: "q-context", label: "Contexto", type: "textarea", required: false, options: [] },
+          { id: "q-size", label: "Empleados", type: "text", required: false, options: [] },
+        ],
+      },
+    });
+    const booked = await app.client().post("/api/public/businesses/fte-barber/bookings", {
+      serviceId: online.id,
+      resourceId: pablo.id,
+      date,
+      time: "09:00",
+      customer: {
+        firstName: "Ana",
+        lastName: "Pérez",
+        phone: "+57 300 123 4567",
+        email: "ana@example.com",
+      },
+      answers: { "q-context": "Quiere un agente", "q-size": "12" },
+    });
+    expect(booked.status).toBe(201);
+    const { code } = booked.body.appointment;
+    const [event] = [...google.events.values()];
+    // Without choosing anything, everything goes, in this order.
+    expect(event?.description.split("\n")).toEqual([
+      "Negocio: FTE Barber Studio",
+      "Cliente: Ana Pérez",
+      "Teléfono: +57 300 1234567",
+      "Correo: ana@example.com",
+      `Servicio: ${online.name}`,
+      "Profesional: Pablo",
+      `Código de reserva: ${code}`,
+      "Contexto: Quiere un agente",
+      "Empleados: 12",
+    ]);
+
+    google.log.length = 0;
+    const saved = await owner.patch(base, {
+      eventDetails: {
+        hidden: ["business", "phone", "email", "professional", "question:q-size"],
+        labels: { code: "Reserva", "question:q-context": "Resumen" },
+      },
+    });
+    expect(saved.status).toBe(200);
+    expect(event?.description.split("\n")).toEqual([
+      "Cliente: Ana Pérez",
+      `Servicio: ${online.name}`,
+      `Reserva: ${code}`,
+      "Resumen: Quiere un agente",
+    ]);
+    // The customer isn't emailed about it.
+    const writes = google.log.filter(({ method }) => method === "PATCH");
+    expect(writes.map(({ sendUpdates }) => sendUpdates)).toEqual(["none"]);
+
+    // Saving something else leaves the events alone.
+    google.log.length = 0;
+    await owner.patch(base, { description: "Otra" });
+    expect(google.log).toEqual([]);
+    // What an AI agent answers goes the same way.
+    const { token } = (await owner.post(`${base}/api-keys`, { name: "WhatsApp", kind: "agent" }))
+      .body;
+    const agent = new Client({ name: "test-agent", version: "1.0.0" });
+    await agent.connect(
+      new StreamableHTTPClientTransport(new URL("http://localhost:3000/fte-barber/mcp"), {
+        fetch: (url, init) => Promise.resolve(app.app.request(String(url), init)),
+        requestInit: { headers: { authorization: `Bearer ${token}` } },
+      }),
+    );
+    await agent.callTool({
+      name: "book_appointment",
+      arguments: {
+        service_id: online.id,
+        professional_id: pablo.id,
+        date,
+        time: "11:00",
+        customer: { first_name: "Leo", last_name: "Ruiz", phone: "+57 300 765 4321" },
+        answers: { Contexto: "Tiene dos sedes" },
+      },
+    });
+    const { description } = [...google.events.values()][1] ?? {};
+    expect(description).toContain("Resumen: Tiene dos sedes");
+    expect(description).not.toContain("Teléfono");
+
+    const wrong = await owner.patch(base, { eventDetails: { hidden: ["notes"], labels: {} } });
+    expect(wrong.status).toBe(400);
+  });
+
   it("copies an owner's own appointments there, with the call and the guest", async () => {
     const { owner, google, base, date, online, pablo, juan, juanClient, book } =
       await mainCalendarShop();

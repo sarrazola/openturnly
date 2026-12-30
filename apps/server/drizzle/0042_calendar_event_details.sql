@@ -1,0 +1,1 @@
+ALTER TABLE "businesses" ADD COLUMN "event_details" jsonb DEFAULT '{"hidden":[],"labels":{}}'::jsonb NOT NULL;
