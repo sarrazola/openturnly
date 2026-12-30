@@ -53,11 +53,15 @@ object Appointments {
     fun priceAfterDiscount(appointment: Appointment): Long? =
         appointment.priceAmount?.takeIf { it > 0 }?.let { maxOf(0L, it - appointment.discountAmount) }
 
+    /** A free service with no deposit and no sale: there is no money to show or collect. */
+    fun isFree(appointment: Appointment): Boolean =
+        appointment.priceAmount == 0L && appointment.depositAmount == 0L && appointment.sale == null
+
     enum class Payment { PAID, COVERED, PARTIAL, UNPAID, NONE }
 
-    /** The payment line of an appointment: charged, covered by deposits, partly paid, or not yet. */
+    /** The payment line of an appointment: charged, covered by deposits, partly paid, not yet, or nothing to collect. */
     fun payment(appointment: Appointment): Payment = when {
-        appointment.status != "confirmed" -> Payment.NONE
+        appointment.status != "confirmed" || isFree(appointment) -> Payment.NONE
         appointment.sale != null -> Payment.PAID
         appointment.depositAmount > 0 && appointment.priceAmount != null && owed(appointment) == 0L -> Payment.COVERED
         appointment.depositAmount > 0 && owed(appointment) > 0 -> Payment.PARTIAL
@@ -104,12 +108,12 @@ object Appointments {
     /**
      * Count: confirmed and awaiting payment (no-shows and cancelled don't take
      * the time). Expected: what the confirmed ones cost after their discounts.
-     * To charge: confirmed, started and without a sale.
+     * To charge: confirmed, started, not free and without a sale.
      */
     fun daySummary(appointments: List<Appointment>, now: Instant = Instant.now()): DaySummary = DaySummary(
         count = appointments.count { isActive(it) },
         expected = appointments.filter { it.status == "confirmed" }.sumOf { priceAfterDiscount(it) ?: 0L },
-        toCharge = appointments.count { it.status == "confirmed" && it.sale == null && started(it, now) },
+        toCharge = appointments.count { it.status == "confirmed" && it.sale == null && !isFree(it) && started(it, now) },
     )
 
     /**
@@ -136,6 +140,7 @@ object Appointments {
                     when (payment(appointment)) {
                         Payment.PAID -> result += Action.VIEW_SALE
                         Payment.COVERED -> result += Action.CLOSE_SALE
+                        Payment.NONE -> Unit
                         else -> { result += Action.CHARGE; result += Action.DEPOSIT }
                     }
                 }

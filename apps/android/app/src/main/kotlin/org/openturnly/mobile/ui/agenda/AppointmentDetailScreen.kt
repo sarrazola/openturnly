@@ -184,7 +184,7 @@ fun AppointmentDetailScreen(model: AppModel, initial: Appointment) {
                     ) { saved -> notes.value = notes.value?.copy(customer = saved) }
                 }
             }
-            if (isAdmin) PaymentCard(model, appointment)
+            if (isAdmin && !Appointments.isFree(appointment)) PaymentCard(model, appointment)
             if (appointment.answers.isNotEmpty()) {
                 Column {
                     SectionTitle(Copy.agenda.answers)

@@ -69,6 +69,11 @@ enum AppointmentRules {
         appointment.depositAmount > 0 && appointment.priceAmount != nil && owed(appointment) == 0
     }
 
+    /// A free service with no deposit and no sale: there is no money to show or collect.
+    static func isFree(_ appointment: Appointment) -> Bool {
+        appointment.priceAmount == 0 && appointment.depositAmount == 0 && appointment.sale == nil
+    }
+
     static func started(_ appointment: Appointment, now: Date = Date()) -> Bool {
         appointment.startsAt <= now
     }
@@ -90,7 +95,7 @@ enum AppointmentRules {
             if isAdmin {
                 if appointment.sale != nil {
                     result.append(.viewSale)
-                } else {
+                } else if !isFree(appointment) {
                     result.append(covered(appointment) ? .closeSale : .charge)
                     if !covered(appointment) { result.append(.deposit) }
                 }
@@ -147,12 +152,12 @@ enum AppointmentRules {
         case partly(owed: Int, deposit: Int)
         /// Nothing paid yet.
         case unpaid
-        /// Nothing to collect (cancelled, no-show, pending online payment).
+        /// Nothing to collect (cancelled, no-show, pending online payment, free).
         case none
     }
 
     static func paymentState(_ appointment: Appointment) -> PaymentState {
-        guard appointment.status == .confirmed else { return .none }
+        guard appointment.status == .confirmed, !isFree(appointment) else { return .none }
         if let sale = appointment.sale { return .paid(number: sale.number) }
         if covered(appointment) { return .covered(deposit: appointment.depositAmount) }
         if appointment.depositAmount > 0 && owed(appointment) > 0 {
@@ -191,9 +196,9 @@ enum AppointmentRules {
         }
     }
 
-    /// Confirmed, started and not charged: the day summary's «N por cobrar».
+    /// Confirmed, started, not free and not charged: the day summary's «N por cobrar».
     static func toCharge(_ appointment: Appointment, now: Date = Date()) -> Bool {
-        appointment.status == .confirmed && started(appointment, now: now) && appointment.sale == nil
+        appointment.status == .confirmed && started(appointment, now: now) && appointment.sale == nil && !isFree(appointment)
     }
 
     /// The source line: booking page, the team, or an AI assistant with the key's name.

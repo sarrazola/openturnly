@@ -49,7 +49,7 @@ struct AppointmentDetailView: View {
                 customerCard
                 if isAdmin {
                     notesCard
-                    paymentCard
+                    if !AppointmentRules.isFree(appointment) { paymentCard }
                 }
                 if let answers = appointment.answers, !answers.isEmpty {
                     answersCard(answers)

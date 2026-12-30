@@ -132,6 +132,20 @@ final class ParityRulesTests: XCTestCase {
         XCTAssertNil(AppointmentRules.chargeAmount(Fixtures.appointment(price: nil)))
     }
 
+    func testAFreeAppointmentHasNothingToCharge() {
+        let free = Fixtures.appointment(price: 0)
+        XCTAssertEqual(bar(free, now: before), .init(secondary: .reschedule, primary: nil))
+        XCTAssertEqual(listed(free, now: after), [.markNoShow, .cancel])
+        XCTAssertEqual(AppointmentRules.paymentState(free), .none)
+        XCTAssertEqual(AppointmentRules.badge(free, isAdmin: true, now: after), .none)
+        XCTAssertFalse(AppointmentRules.toCharge(free, now: after))
+
+        // Money already taken still shows, and a price on request is still charged.
+        XCTAssertEqual(bar(Fixtures.appointment(price: 0, sale: 12), now: after).primary, .viewSale)
+        XCTAssertEqual(bar(Fixtures.appointment(price: 0, deposit: 5000), now: after).primary, .closeSale)
+        XCTAssertEqual(bar(Fixtures.appointment(price: nil), now: after).primary, .charge)
+    }
+
     func testLongPressMenuOrder() {
         let menu = AppointmentRules.menu(AppointmentRules.actions(for: Fixtures.appointment(), isAdmin: true, now: after))
         XCTAssertEqual(menu.before, [.charge, .reschedule])

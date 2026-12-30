@@ -17,6 +17,7 @@ import org.openturnly.mobile.api.SaleRef
 import org.openturnly.mobile.localization.Copy
 import org.openturnly.mobile.rules.AgendaRow
 import org.openturnly.mobile.rules.Appointments
+import org.openturnly.mobile.rules.Appointments.Action
 import org.openturnly.mobile.rules.Appointments.Badge
 import org.openturnly.mobile.rules.Appointments.Status
 import org.openturnly.mobile.rules.Booking
@@ -92,6 +93,20 @@ class ParityRulesTest {
         assertEquals(12000L, Appointments.chargeAmount(appointment(deposit = 10000)))
         assertEquals(7000L, Appointments.chargeAmount(appointment(discount = 5000, deposit = 10000)))
         assertEquals(null, Appointments.chargeAmount(appointment(price = null)))
+    }
+
+    @Test fun aFreeAppointmentHasNothingToCharge() {
+        val free = appointment(price = 0)
+        assertEquals(listOf(Action.RESCHEDULE, Action.CANCEL, Action.VIEW_CUSTOMER), Appointments.actions(free, true, before))
+        assertEquals(listOf(Action.NO_SHOW, Action.RESCHEDULE, Action.CANCEL, Action.VIEW_CUSTOMER), Appointments.actions(free, true, after))
+        assertEquals(Appointments.Payment.NONE, Appointments.payment(free))
+        assertEquals(Badge.None, Appointments.badge(free, true, after))
+        assertEquals(0, Appointments.daySummary(listOf(free), after).toCharge)
+
+        // Money already taken still shows, and a price on request is still charged.
+        assertTrue(Action.VIEW_SALE in Appointments.actions(appointment(price = 0, sale = SaleRef("s", 12)), true, after))
+        assertTrue(Action.CLOSE_SALE in Appointments.actions(appointment(price = 0, deposit = 5000), true, after))
+        assertTrue(Action.CHARGE in Appointments.actions(appointment(price = null), true, after))
     }
 
     @Test fun daySummaryCountsExpectsAndChargesLikeTheSpec() {

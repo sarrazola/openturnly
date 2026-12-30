@@ -56,6 +56,8 @@ All notable changes to OpenTurnly are documented here. The format follows
   customer (“FTE Barber Studio · Ana Pérez”); the service stays in its description.
 - A service priced at 0 shows no price on the booking page, in its summary, in the customer's
   calendar event or in the agenda, on the web and in the apps, instead of a zero.
+- A free appointment has nothing to charge in the apps: **Charge $ 0**, **Not charged** and the
+  payment card are gone from it, and it doesn't count as left to charge.
 
 ### Fixed
 
