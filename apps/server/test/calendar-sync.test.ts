@@ -1359,6 +1359,35 @@ describe("the customer's time zone", () => {
     expect(home.email).toContain(`${date} 11:00 (America/Bogota)`);
   });
 
+  it("leaves the video call as it is: its whole link, or only its ID for a template button", async () => {
+    const { app, owner, base, call, book } = await awayShop();
+    const flow = await owner.post(`${base}/automations`, {
+      name: "Recordatorio",
+      trigger: "created",
+      actions: [
+        {
+          id: "hook",
+          type: "webhook",
+          url: "https://example.com/hook",
+          body: "json",
+          json: '{"link": "{{appointment.meeting_link}}", "buttons": ["{{appointment.meeting_id}}", ""]}',
+        },
+      ],
+    });
+    expect(flow.status).toBe(201);
+    const { code, meetingUrl } = (await book(call.id, "09:00")).body.appointment;
+    const [row] = await app.db
+      .select({ payload: automationDeliveries.payload })
+      .from(automationDeliveries)
+      .innerJoin(appointments, eq(appointments.id, automationDeliveries.appointmentId))
+      .where(eq(appointments.code, code));
+    expect(meetingUrl).toMatch(/^https:\/\/meet\.google\.com\/.+/);
+    expect(row?.payload).toEqual({
+      link: meetingUrl,
+      buttons: [meetingUrl.replace("https://meet.google.com/", ""), ""],
+    });
+  });
+
   it("gives AI agents each time already on the customer's clock", async () => {
     const { call, haircut, date, agent } = await awayShop();
     const run = await agent();

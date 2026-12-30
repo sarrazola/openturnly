@@ -22,6 +22,8 @@ All notable changes to OpenTurnly are documented here. The format follows
   extra questions too, all optional there. AI agents with an admin key can answer them as well.
 - **Longer answers**: an answer to your booking questions can have 5,000 characters instead of
   1,000. What an AI agent writes beyond that is cut instead of refusing the booking.
+- **Video call ID in workflows**: `{{appointment.meeting_id}}` is the call's link without
+  `https://meet.google.com/`, for WhatsApp template buttons that already carry that part.
 - **Weekends**: the week and the month show Monday to Friday; a button adds Saturday and Sunday,
   remembered in each browser.
 - **Example text for your questions**: each extra question on the booking form can carry a hint

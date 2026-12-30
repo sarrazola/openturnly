@@ -166,7 +166,8 @@ export function sampleValues(business: Business, event: string, language: string
       previous_date: null,
       previous_time: null,
       survey_link: `${window.location.origin}/e/K7Q4XM2P`,
-      meeting_link: null,
+      meeting_link: "https://meet.google.com/abc-defg-hij",
+      meeting_id: "abc-defg-hij",
       booking_link: null,
     },
     customer: {

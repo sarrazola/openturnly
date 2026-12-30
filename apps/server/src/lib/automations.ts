@@ -93,6 +93,12 @@ type AppointmentWithCustomer = {
   location?: Pick<Location, "name" | "address"> | null;
 };
 
+/**
+ * A video call's link without its site: "abc-defg-hij" of https://meet.google.com/abc-defg-hij.
+ * WhatsApp template buttons carry the site themselves and only take what follows.
+ */
+const meetingId = (link: string | null) => link?.replace(/^https?:\/\/[^/]+\/?/, "") || null;
+
 /** Every value an automation can send about one appointment, by group as placeholders name them. */
 export function automationValues(
   business: Business,
@@ -162,6 +168,7 @@ export function automationValues(
       previous_time: previous?.time ?? null,
       survey_link: surveyLink ?? null,
       meeting_link: appointment.meetingUrl ?? null,
+      meeting_id: meetingId(appointment.meetingUrl),
       booking_link: appointment.bookingLinkName ?? null,
     },
     customer: {
@@ -1124,7 +1131,8 @@ export function sampleValues(business: Business, event: string, appUrl: string) 
         source: "online",
         sourceLabel: null,
         mode: "in_person",
-        meetingUrl: null,
+        // An example call too, so steps that send it can be tested.
+        meetingUrl: "https://meet.google.com/abc-defg-hij",
         bookingLinkName: null,
         customerTimeZone: null,
       },

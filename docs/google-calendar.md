@@ -76,7 +76,9 @@ set up on the install. When an online service is booked:
    them the invitation, and again when it moves or is cancelled.
 2. The call's link is kept on the appointment: the booking page shows it with **Join the video
    call**, and so do the agenda and the phone apps.
-3. Messages use it too. `{{appointment.meeting_link}}` is the link, and
+3. Messages use it too. `{{appointment.meeting_link}}` is the link,
+   `{{appointment.meeting_id}}` only what follows `https://meet.google.com/` (for a WhatsApp
+   template button that already has that part), and
    `{{appointment.location_address}}` is the link instead of an address, so the ready-made
    WhatsApp, email and text templates say where to join without changes.
 

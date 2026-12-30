@@ -468,6 +468,7 @@ export const es = {
         previous_time: "Hora anterior",
         survey_link: "Enlace de la encuesta",
         meeting_link: "Enlace de la videollamada",
+        meeting_id: "ID de la videollamada",
         booking_link: "Enlace de reserva usado",
       },
       customer: {

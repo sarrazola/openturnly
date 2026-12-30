@@ -962,6 +962,7 @@ export const AUTOMATION_FIELDS = {
     "appointment.previous_time",
     "appointment.survey_link",
     "appointment.meeting_link",
+    "appointment.meeting_id",
     "appointment.booking_link",
   ],
   customer: [

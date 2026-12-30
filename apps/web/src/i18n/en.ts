@@ -471,6 +471,7 @@ export const en: Messages<typeof es> = {
         previous_time: "Previous time",
         survey_link: "Survey link",
         meeting_link: "Video call link",
+        meeting_id: "Video call ID",
         booking_link: "Booking link used",
       },
       customer: {
