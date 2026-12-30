@@ -922,14 +922,22 @@ function AppointmentDetails({
       }
     >
       <dl className="divide-y divide-zinc-100 rounded-lg border border-zinc-200">
-        {rows.map((row) => (
-          <div key={row.label} className="flex justify-between gap-4 px-4 py-2.5 text-sm">
-            <dt className="shrink-0 text-zinc-500">{row.label}</dt>
-            <dd className="text-right font-medium text-zinc-900 first-letter:uppercase">
-              {row.value}
-            </dd>
-          </div>
-        ))}
+        {rows.map((row) =>
+          // A long answer reads as a paragraph under its question.
+          typeof row.value === "string" && (row.value.length > 80 || row.value.includes("\n")) ? (
+            <div key={row.label} className="px-4 py-2.5 text-sm">
+              <dt className="text-zinc-500">{row.label}</dt>
+              <dd className="mt-1 break-words whitespace-pre-line text-zinc-900">{row.value}</dd>
+            </div>
+          ) : (
+            <div key={row.label} className="flex justify-between gap-4 px-4 py-2.5 text-sm">
+              <dt className="shrink-0 text-zinc-500">{row.label}</dt>
+              <dd className="min-w-0 text-right font-medium break-words text-zinc-900 first-letter:uppercase">
+                {row.value}
+              </dd>
+            </div>
+          ),
+        )}
       </dl>
       {appointment.mode === "online" && !cancelled && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand-100 bg-brand-50 px-4 py-3">

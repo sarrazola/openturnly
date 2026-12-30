@@ -747,6 +747,36 @@ describe("the main calendar", () => {
     expect(description).toContain("Resumen: Tiene dos sedes");
     expect(description).not.toContain("Teléfono");
 
+    // However much it writes, the customer gets the appointment and Google the event.
+    const long = await agent.callTool({
+      name: "book_appointment",
+      arguments: {
+        service_id: online.id,
+        professional_id: pablo.id,
+        date,
+        time: "12:00",
+        customer: { first_name: "Eva", last_name: "Mora", phone: "+57 300 765 4322" },
+        answers: { "q-context": `${"a".repeat(4_998)}😀 y más`, "q-size": "b".repeat(6_000) },
+      },
+    });
+    expect(long.isError).toBeFalsy();
+    const from = new Date().toISOString();
+    const to = new Date(Date.now() + 20 * 86_400_000).toISOString();
+    const agenda = (await owner.get(`${base}/appointments?from=${from}&to=${to}`)).body;
+    expect(agenda.appointments.at(-1).answers.map((a: { value: string }) => a.value)).toEqual([
+      `${"a".repeat(4_998)}…`,
+      `${"b".repeat(4_999)}…`,
+    ]);
+    const shortened = async (hidden: string[]) => {
+      await owner.patch(base, { eventDetails: { hidden, labels: {} } });
+      return [...google.events.values()][2]?.description ?? "";
+    };
+    // One long text fits whole; two share the room, and what comes after them stays.
+    expect(await shortened(["question:q-size"])).toContain("a".repeat(4_998));
+    const both = await shortened([]);
+    expect(both.length).toBeLessThanOrEqual(8_000);
+    expect(both).toMatch(/Contexto: a{3000,}…\nEmpleados: b{3000,}…$/);
+
     const wrong = await owner.patch(base, { eventDetails: { hidden: ["notes"], labels: {} } });
     expect(wrong.status).toBe(400);
   });

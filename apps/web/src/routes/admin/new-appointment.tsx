@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal } from "../../components/controls.tsx";
 import { PhoneInput } from "../../components/phone-input.tsx";
+import { QuestionField } from "../../components/question-field.tsx";
 import { RangeCalendar } from "../../components/range-calendar.tsx";
 import { toast } from "../../components/toast.tsx";
 import { Button, Field, Input, Select, Spinner } from "../../components/ui.tsx";
@@ -78,6 +79,7 @@ export function NewAppointmentForm({
   const [pickedTime, setTime] = useState<string | null>(null);
   // The time clicked on the agenda: taken when it's free, whatever the service.
   const [wantedTime, setWantedTime] = useState(initialTime);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<FieldErrors>({});
 
   useEffect(() => {
@@ -122,6 +124,7 @@ export function NewAppointmentForm({
       resourceId,
       date,
       time: time ?? "",
+      answers,
       ...(mode === "existing" && picked ? { customerId: picked.id } : {}),
       ...(mode === "new" ? { customer: draft } : {}),
     };
@@ -404,6 +407,17 @@ export function NewAppointmentForm({
                   )}
                 </Field>
               )}
+          {/* What customers answer on the booking page. Here it can wait: nothing is required. */}
+          {business.bookingForm.questions.map((question) => (
+            <QuestionField
+              key={question.id}
+              question={question}
+              optional
+              value={answers[question.id] ?? ""}
+              onChange={(value) => setAnswers({ ...answers, [question.id]: value })}
+              error={fieldMessage(t, "answer", errors[`answers.${question.id}`])}
+            />
+          ))}
         </div>
 
         <div className="min-w-0 space-y-4">

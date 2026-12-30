@@ -307,6 +307,61 @@ describe("MCP server", () => {
     expect(late.error).toMatch(/^too_late_to_change/);
   });
 
+  it("keeps the answers of what the business books itself, without asking for any", async () => {
+    const { app, owner, business, base, haircut, adminKey, saturday } = await shop();
+    const question = { placeholder: "", required: true, options: [] };
+    await owner.patch(`/api/businesses/${business.id}`, {
+      bookingForm: {
+        phone: "required",
+        email: "optional",
+        questions: [
+          { ...question, id: "q-goal", label: "Contexto", type: "textarea" },
+          { ...question, id: "q-size", label: "Tamaño", type: "select", options: ["S", "M"] },
+        ],
+      },
+    });
+    const book = (time: string, answers?: Record<string, string>) =>
+      owner.post(`${base}/appointments`, {
+        serviceId: haircut.id,
+        resourceId: null,
+        date: saturday,
+        time,
+        customer: { firstName: "Ana", lastName: "Pérez", phone: "+57 300 123 4567" },
+        answers,
+      });
+
+    const answered = await book("09:00", { "q-goal": " Quiere un cambio ", "q-size": "" });
+    expect(answered.status).toBe(201);
+    expect(answered.body.appointment.answers).toEqual([
+      { id: "q-goal", label: "Contexto", value: "Quiere un cambio" },
+    ]);
+    // The phone apps don't send any.
+    const without = await book("10:00");
+    expect(without.status).toBe(201);
+    expect(without.body.appointment.answers).toEqual([]);
+    const wrong = await book("11:00", { "q-size": "XL" });
+    expect(wrong.status).toBe(400);
+    expect(wrong.body.error.fields).toEqual({ "answers.q-size": "invalid_value" });
+
+    const admin = await connect(app, adminKey.token);
+    const booked = await run(admin, "book_appointment", {
+      service_id: haircut.id,
+      date: saturday,
+      time: "11:00",
+      customer: { first_name: "Leo", last_name: "Gómez", phone: "300 765 4321" },
+      answers: { contexto: "Llamó por teléfono" },
+    });
+    expect(booked).toMatchObject({ booked: true });
+    const from = new Date().toISOString();
+    const to = new Date(Date.now() + 20 * 86_400_000).toISOString();
+    const agenda = await owner.get(`${base}/appointments?from=${from}&to=${to}`);
+    expect(
+      agenda.body.appointments.map((item: { answers: { value: string }[] }) =>
+        item.answers.map((answer) => answer.value),
+      ),
+    ).toEqual([["Quiere un cambio"], [], ["Llamó por teléfono"]]);
+  });
+
   it("lets an admin key run the calendar, customers, catalog and hours", async () => {
     const { app, haircut, juan, adminKey, saturday } = await shop();
     const admin = await connect(app, adminKey.token);

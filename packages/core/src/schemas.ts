@@ -745,6 +745,8 @@ export const staffBookingSchema = z
     customer: customerFields.omit({ notes: true }).superRefine(requireContact).optional(),
     /** Where the customer is, for online services. */
     customerTimeZone,
+    /** By question id; checked against the business's form with `answersSchema`. */
+    answers: z.record(z.string(), z.string()).nullish(),
   })
   .refine((booking) => booking.customerId || booking.customer, {
     message: "required",
@@ -754,6 +756,16 @@ export type StaffBookingInput = z.input<typeof staffBookingSchema>;
 
 /** An answer, kept with the appointment together with the question as it was asked. */
 export type BookingAnswer = { id: string; label: string; value: string };
+/** Characters an answer can have. */
+export const MAX_ANSWER = 5000;
+
+/** Text cut to `max` characters, with an ellipsis when something was left out. */
+export function clip(text: string, max: number) {
+  if (text.length <= max) return text;
+  // Never half an emoji: databases refuse it.
+  const kept = text.slice(0, Math.max(0, max - 1)).replace(/[\uD800-\uDBFF]$/, "");
+  return `${kept.trimEnd()}…`;
+}
 
 function contactField(
   rule: FieldRule,
@@ -785,6 +797,35 @@ function askedField<T>(rule: FieldRule | undefined, field: z.ZodType<T | null | 
 }
 
 /**
+ * Answers to the form's questions by id, as they're kept with the appointment. The business
+ * itself can leave any of them empty: it doesn't always know the answer when it books.
+ */
+export function answersSchema(
+  questions: z.input<typeof bookingFormSchema>["questions"],
+  { byBusiness = false }: { byBusiness?: boolean } = {},
+) {
+  return z
+    .record(z.string(), z.string().max(MAX_ANSWER))
+    .nullish()
+    .transform((raw, ctx) => {
+      const answers: BookingAnswer[] = [];
+      for (const question of questions) {
+        const value = (raw?.[question.id] ?? "").trim();
+        if (!value) {
+          if (question.required && !byBusiness) {
+            ctx.addIssue({ code: "custom", message: "required", path: [question.id] });
+          }
+        } else if (question.type === "select" && !(question.options ?? []).includes(value)) {
+          ctx.addIssue({ code: "custom", message: "invalid_value", path: [question.id] });
+        } else {
+          answers.push({ id: question.id, label: question.label, value });
+        }
+      }
+      return answers;
+    });
+}
+
+/**
  * The customer details and answers a booking needs, following the business's form. Used
  * by the booking page and the server, so both apply the same rules.
  */
@@ -804,25 +845,7 @@ export function bookingDetailsSchema(
       document: askedField(form.document, optionalDocument),
       gender: askedField(form.gender, optionalGender),
     }),
-    answers: z
-      .record(z.string(), z.string().max(1000))
-      .nullish()
-      .transform((raw, ctx) => {
-        const answers: BookingAnswer[] = [];
-        for (const question of form.questions) {
-          const value = (raw?.[question.id] ?? "").trim();
-          if (!value) {
-            if (question.required) {
-              ctx.addIssue({ code: "custom", message: "required", path: [question.id] });
-            }
-          } else if (question.type === "select" && !(question.options ?? []).includes(value)) {
-            ctx.addIssue({ code: "custom", message: "invalid_value", path: [question.id] });
-          } else {
-            answers.push({ id: question.id, label: question.label, value });
-          }
-        }
-        return answers;
-      }),
+    answers: answersSchema(form.questions),
   });
 }
 export type BookingDetails = z.output<ReturnType<typeof bookingDetailsSchema>>;

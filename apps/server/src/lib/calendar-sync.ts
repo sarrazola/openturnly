@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   addDays,
+  clip,
   EVENT_DETAIL_LABELS,
   EVENT_DETAILS,
   type EventDetail,
@@ -69,6 +70,9 @@ import { decryptSecret, encryptSecret } from "./secrets.ts";
  * the confirmation goes out; a copy Google doesn't take is tried again by `sweep()` with
  * backoff. Nothing here outlives the request that started it.
  */
+
+/** Characters an event's description can have: Google takes 8,192. */
+const MAX_DESCRIPTION = 8_000;
 
 /** Appointments that keep their copy: the ones that happened or will. */
 const SHOWN_STATUSES: Appointment["status"][] = ["confirmed", "no_show"];
@@ -372,11 +376,23 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
     const line = (key: string, label: string, value: string | null | undefined) =>
       value && !hidden.includes(key) ? `${labels[key] ?? label}: ${value}` : null;
     const detail = (key: EventDetail) => line(key, EVENT_DETAIL_LABELS[locale][key], details[key]);
-    const lines = [
-      ...EVENT_DETAILS.filter((key) => key !== "agenda").map(detail),
-      ...appointment.answers.map(({ id, label, value }) => line(questionDetail(id), label, value)),
-      detail("agenda"),
-    ];
+    const describe = (room: number) =>
+      [
+        ...EVENT_DETAILS.filter((key) => key !== "agenda").map(detail),
+        ...appointment.answers.map(({ id, label, value }) =>
+          line(questionDetail(id), label, clip(value, room)),
+        ),
+        detail("agenda"),
+      ]
+        .filter(Boolean)
+        .join("\n");
+    // Google refuses longer ones: long answers share what the rest leaves. They're whole in
+    // the appointment.
+    let description = describe(Number.POSITIVE_INFINITY);
+    if (description.length > MAX_DESCRIPTION) {
+      const rest = describe(1).length;
+      description = describe(Math.floor((MAX_DESCRIPTION - rest) / appointment.answers.length));
+    }
     // A main calendar mixes businesses, and the customer invited knows it by its name; the
     // calendar of one business already says which it is.
     const title =
@@ -386,7 +402,7 @@ export function createCalendarSync({ db, config }: { db: Db; config: Config }) {
     return {
       // Booked through a booking link: its name leads, so the agenda shows where it came from.
       summary: `${appointment.bookingLinkName ? `${appointment.bookingLinkName}: ` : ""}${title}${someoneElses}`,
-      description: lines.filter(Boolean).join("\n"),
+      description,
       location: online ? (hosting ? "" : (appointment.meetingUrl ?? "")) : place,
       start: { dateTime: appointment.startsAt.toISOString(), timeZone: business.timezone },
       end: { dateTime: appointment.endsAt.toISOString(), timeZone: business.timezone },

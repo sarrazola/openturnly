@@ -1,5 +1,13 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import { addDays, isValidTimeZone, slotsBetween, todayIn, visibleSlots } from "@openturnly/core";
+import {
+  addDays,
+  clip,
+  isValidTimeZone,
+  MAX_ANSWER,
+  slotsBetween,
+  todayIn,
+  visibleSlots,
+} from "@openturnly/core";
 import { and, asc, eq, gte, isNull, lte } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -73,7 +81,8 @@ type Catalog = {
 
 /**
  * Agents sometimes send a question's text instead of its id: both work. An answer to a
- * question that doesn't exist is refused, so it isn't lost without anyone noticing.
+ * question that doesn't exist is refused, so it isn't lost without anyone noticing. A text
+ * that's too long is cut: it's no reason to leave the customer without an appointment.
  */
 function byQuestionId(questions: { id: string; label: string }[], answers: Record<string, string>) {
   const plain = (text: string) => text.trim().toLowerCase();
@@ -83,7 +92,7 @@ function byQuestionId(questions: { id: string; label: string }[], answers: Recor
         questions.find((item) => item.id === key) ??
         questions.find((item) => plain(item.label) === plain(key));
       if (!question) throw new ToolError("question_not_found", { [key]: "not_found" });
-      return [question.id, value];
+      return [question.id, clip(value.trim(), MAX_ANSWER)];
     }),
   );
 }
@@ -493,6 +502,12 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       ),
     email: z.string().optional(),
   });
+  const answersInput = z
+    .record(z.string(), z.string())
+    .optional()
+    .describe(
+      `Answers to the business's questions, by question id (see booking_needs.questions in get_business_info), up to ${MAX_ANSWER} characters each (the rest is cut). They're about this appointment, not the customer, who can read them. A question's placeholder says what's expected`,
+    );
   if (admin) {
     tool(
       "book_appointment",
@@ -509,6 +524,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
           customer_id: id.optional(),
           customer: customerInput.optional(),
           customer_time_zone: customerTimeZone,
+          answers: answersInput,
         }),
       },
       async (args) => {
@@ -522,6 +538,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
             date: args.date,
             time: args.time,
             customerTimeZone: args.customer_time_zone,
+            answers: args.answers && byQuestionId(business.bookingForm.questions, args.answers),
             ...(args.customer_id
               ? { customerId: args.customer_id }
               : {
@@ -552,12 +569,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
           professional_id: id.optional().describe("Omit for whoever is free"),
           customer: customerInput,
           customer_time_zone: customerTimeZone,
-          answers: z
-            .record(z.string(), z.string())
-            .optional()
-            .describe(
-              "Answers to the business's questions, by question id (see booking_needs.questions in get_business_info), up to 1000 characters each. They're about this appointment, not the customer, who can read them. A question's placeholder says what's expected",
-            ),
+          answers: answersInput,
         }),
       },
       async (args) => {

@@ -610,7 +610,9 @@ function History({ history }: { history: CustomerAppointment[] }) {
                     {appointment.answers.map((answer) => (
                       <div key={answer.id} className="flex gap-1.5">
                         <dt className="text-zinc-500">{answer.label}:</dt>
-                        <dd className="text-zinc-800">{answer.value}</dd>
+                        <dd className="min-w-0 break-words whitespace-pre-line text-zinc-800">
+                          {answer.value}
+                        </dd>
                       </div>
                     ))}
                   </dl>

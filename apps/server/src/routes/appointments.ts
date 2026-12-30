@@ -1,4 +1,5 @@
 import {
+  answersSchema,
   isDateString,
   isTimeString,
   parseTime,
@@ -30,7 +31,7 @@ import {
 import { assignProfessional } from "../lib/assignment.ts";
 import { newBookingCode } from "../lib/codes.ts";
 import { matchCustomer, saveBookingCustomer } from "../lib/customers.ts";
-import { apiError, type BusinessEnv, type Deps, parseBody } from "../lib/http.ts";
+import { apiError, type BusinessEnv, type Deps, parseBody, validateWith } from "../lib/http.ts";
 import { resolveLocation } from "../lib/locations.ts";
 import { chargedAppointments } from "../lib/sales.ts";
 import { loadSchedules } from "../lib/schedules.ts";
@@ -260,6 +261,12 @@ export function appointmentRoutes({ db, automations, notifications, calendar }: 
         const business = c.get("business");
         const access = c.get("access");
         const input = await parseBody(c, staffBookingSchema);
+        const { answers } = validateWith(
+          z.object({
+            answers: answersSchema(business.bookingForm.questions, { byBusiness: true }),
+          }),
+          { answers: input.answers },
+        );
         const resourceId = bookedFor(access, input.resourceId);
         const location = await resolveLocation(db, business.id, input.locationId, {
           forBooking: true,
@@ -352,6 +359,7 @@ export function appointmentRoutes({ db, automations, notifications, calendar }: 
               priceAmount: service.priceAmount,
               mode: service.mode,
               customerTimeZone: zoneToKeep(business, service, input.customerTimeZone),
+              answers,
               bufferBeforeMin: service.bufferBeforeMin,
               bufferAfterMin: service.bufferAfterMin,
               // Booked by an AI agent with the business's admin key, or by its people.

@@ -2,7 +2,6 @@ import {
   addDays,
   appointmentEvent,
   type BookingDetails,
-  type BookingQuestion,
   bookingDetailsSchema,
   formatPhone,
   formatPrice,
@@ -43,16 +42,8 @@ import { BookingHeader } from "../components/booking-header.tsx";
 import { Combobox } from "../components/combobox.tsx";
 import { MonthCalendar } from "../components/month-calendar.tsx";
 import { PhoneInput } from "../components/phone-input.tsx";
-import {
-  Alert,
-  Button,
-  buttonClass,
-  Field,
-  Input,
-  Select,
-  Spinner,
-  Textarea,
-} from "../components/ui.tsx";
+import { QuestionField } from "../components/question-field.tsx";
+import { Alert, Button, buttonClass, Field, Input, Select, Spinner } from "../components/ui.tsx";
 import {
   ApiError,
   type BookedAppointment,
@@ -1117,7 +1108,6 @@ function DetailsForm({
           value={answers[question.id] ?? ""}
           onChange={(value) => onAnswers({ ...answers, [question.id]: value })}
           error={fieldMessage(t, "answer", errors[`answers.${question.id}`])}
-          t={t}
         />
       ))}
       {/* Honeypot: invisible to people, bots fill it in and get rejected. */}
@@ -1133,78 +1123,6 @@ function DetailsForm({
         </label>
       </div>
     </form>
-  );
-}
-
-/** One of the business's own questions: free text, a longer text, or a choice. */
-function QuestionField({
-  question,
-  value,
-  onChange,
-  error,
-  t,
-}: {
-  question: BookingQuestion;
-  value: string;
-  onChange: (value: string) => void;
-  error?: string;
-  t: T;
-}) {
-  return (
-    <Field
-      label={question.label}
-      optional={!question.required}
-      error={error}
-      className="sm:col-span-2"
-    >
-      {(props) =>
-        question.type === "textarea" ? (
-          <Textarea
-            {...props}
-            rows={3}
-            placeholder={question.placeholder}
-            value={value}
-            onChange={(event) => onChange(event.target.value)}
-          />
-        ) : question.type === "select" && question.options.length > 4 ? (
-          <Select {...props} value={value} onChange={(event) => onChange(event.target.value)}>
-            <option value="">{t("booking.chooseOption")}</option>
-            {question.options.map((option) => (
-              <option key={option} value={option}>
-                {option}
-              </option>
-            ))}
-          </Select>
-        ) : question.type === "select" ? (
-          <div id={props.id} className="flex flex-wrap gap-2">
-            {question.options.map((option) => (
-              <button
-                key={option}
-                type="button"
-                aria-pressed={value === option}
-                aria-describedby={props["aria-describedby"]}
-                onClick={() => onChange(value === option ? "" : option)}
-                className={cn(
-                  "h-9 rounded-lg border px-3.5 text-sm font-medium transition-colors",
-                  value === option
-                    ? "border-brand-600 bg-brand-600 text-on-brand"
-                    : "border-zinc-200 bg-white text-zinc-700 hover:border-brand-300",
-                )}
-              >
-                {option}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <Input
-            {...props}
-            placeholder={question.placeholder}
-            value={value}
-            onChange={(event) => onChange(event.target.value)}
-          />
-        )
-      }
-    </Field>
   );
 }
 

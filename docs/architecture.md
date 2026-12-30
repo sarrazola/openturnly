@@ -183,7 +183,8 @@ Conventions:
   customer can't book two overlapping appointments (`already_booked`).
 - Each business has a `bookingForm` (JSON): phone/email rules and extra questions.
   `bookingDetailsSchema(form)` in `@openturnly/core` validates a booking against it on both
-  sides; answers are stored on the appointment with the question text as it was asked.
+  sides (`answersSchema` alone for what the business books itself, where no question is
+  required); answers are stored on the appointment with the question text as it was asked.
   Each appointment has a random 6-character `code` (no 0/O or 1/I), unique across the
   install.
 - Closures are date ranges (`date`..`endDate`, inclusive); availability expands them into

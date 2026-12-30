@@ -18,6 +18,10 @@ All notable changes to OpenTurnly are documented here. The format follows
   hides them.
 - **What Google Calendar events say**: in **Settings → Integrations**, choose which details and
   which answers to your questions go in the event's description, and what each is called.
+- **Your questions when you book**: **New appointment** in the agenda asks the booking form's
+  extra questions too, all optional there. AI agents with an admin key can answer them as well.
+- **Longer answers**: an answer to your booking questions can have 5,000 characters instead of
+  1,000. What an AI agent writes beyond that is cut instead of refusing the booking.
 - **Weekends**: a button hides Saturday and Sunday from the week and the month, remembered in
   each browser.
 - **Example text for your questions**: each extra question on the booking form can carry a hint
